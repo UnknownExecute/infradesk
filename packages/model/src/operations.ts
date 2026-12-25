@@ -64,7 +64,7 @@ export const Operation = z.discriminatedUnion('op', [
     op: z.literal('add_device'), type: z.string().describe('ID aus list_device_types'), name: z.string().optional(),
     at: ref.describe('Schrank oder Schreibtisch: Name oder ID, bei Schreibtischen auch der Name der Person'),
     unit: z.number().int().min(1).optional().describe('Unterste belegte Höheneinheit, 1 ist ganz unten. Weglassen für den obersten freien Platz.'),
-    ip: z.string().optional(), mac: z.string().optional(), serial: z.string().optional(), bought: date.optional(), note: z.string().optional(),
+    ip: z.string().optional(), mac: z.string().optional(), serial: z.string().optional(), firmware: z.string().optional(), bought: date.optional(), note: z.string().optional(),
   }),
   z.object({
     op: z.literal('connect'), from: port, to: port, color: z.string().optional().describe('Hexfarbe'),
@@ -73,7 +73,7 @@ export const Operation = z.discriminatedUnion('op', [
   z.object({ op: z.literal('disconnect'), port }),
   z.object({ op: z.literal('seat'), person: ref, desk: ref.nullable().describe('null: Person hat keinen Platz') }),
   z.object({
-    op: z.literal('update_device'), device: ref, name: z.string().optional(), ip: z.string().optional(), mac: z.string().optional(), serial: z.string().optional(),
+    op: z.literal('update_device'), device: ref, name: z.string().optional(), ip: z.string().optional(), mac: z.string().optional(), serial: z.string().optional(), firmware: z.string().optional(),
     bought: date.optional(), note: z.string().optional().describe('Ersetzt die bisherige Notiz'), unit: z.number().int().min(1).optional(), at: ref.optional(),
   }),
   z.object({ op: z.literal('update_person'), person: ref, name: z.string().optional(), role: z.string().optional(), email: z.string().optional(), phone: z.string().optional() }),
@@ -291,7 +291,7 @@ export function run(doc: Doc, o: Operation): string {
       if (doc.devices.some((d) => same(d.name, name) && !['blank', 'cable-guide'].includes(deviceType(d.typeId).category))) return fail(`Ein Gerät „${name}“ gibt es schon.`);
       if (!at.rack && deviceType(o.type).units) return fail(`${deviceType(o.type).model} gehört in einen Schrank, „${at.name}“ ist keiner.`);
       const unit = at.rack ? rackUnit(doc, at, o.type, o.unit) : undefined;
-      doc.devices.push({ id: uid('d'), typeId: o.type, name, itemId: at.id, unit, ip: o.ip, mac: o.mac, serial: o.serial, bought: o.bought, note: o.note });
+      doc.devices.push({ id: uid('d'), typeId: o.type, name, itemId: at.id, unit, ip: o.ip, mac: o.mac, serial: o.serial, firmware: o.firmware, bought: o.bought, note: o.note });
       return `${name} in ${at.name}${unit ? `, HE ${unit}` : ''} angelegt`;
     }
     case 'connect': {
@@ -329,7 +329,7 @@ export function run(doc: Doc, o: Operation): string {
         if (unit === undefined) delete d.unit;
         else d.unit = unit;
       }
-      assign(d, { name: o.name, ip: o.ip, mac: o.mac, serial: o.serial, bought: o.bought, note: o.note });
+      assign(d, { name: o.name, ip: o.ip, mac: o.mac, serial: o.serial, firmware: o.firmware, bought: o.bought, note: o.note });
       return `${before} geändert`;
     }
     case 'update_person': {

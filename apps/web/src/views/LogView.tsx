@@ -29,7 +29,7 @@ const KIND: Record<Kind, string> = {
 };
 const FIELD: Record<string, string> = {
   company: 'Firma', floor: 'Etage', name: 'Name', role: 'Funktion', email: 'E-Mail', phone: 'Telefon', personId: 'Person',
-  rack: 'Schrankgröße', ip: 'IP-Adresse', mac: 'MAC-Adresse', serial: 'Seriennummer', note: 'Notiz', bought: 'Kaufdatum', unit: 'Höheneinheit',
+  rack: 'Schrankgröße', ip: 'IP-Adresse', mac: 'MAC-Adresse', serial: 'Seriennummer', firmware: 'Firmware', note: 'Notiz', bought: 'Kaufdatum', unit: 'Höheneinheit',
   itemId: 'Standort', color: 'Farbe', type: 'Kabeltyp', length: 'Länge', label: 'Beschriftung', title: 'Titel', due: 'Fälligkeit',
   template: 'Vorlage', target: 'Objekt', parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
   everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN',
@@ -37,7 +37,7 @@ const FIELD: Record<string, string> = {
   x: 'Position', y: 'Position', trunkY: 'Kabeltrasse', w: 'Größe', h: 'Größe', len: 'Größe', rot: 'Drehung', flip: 'Anschlag', dir: 'Ausrichtung',
 };
 /** Nur bei diesen Feldern sagt der Wert selbst etwas aus */
-const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'mac', 'serial', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan', 'version', 'port', 'url', 'backup', 'product', 'address', 'networks', 'speed']);
+const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'mac', 'serial', 'firmware', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan', 'version', 'port', 'url', 'backup', 'product', 'address', 'networks', 'speed']);
 
 const port = (doc: Doc, id: string) => {
   const p = resolvePort(doc, id);

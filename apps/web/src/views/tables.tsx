@@ -4,6 +4,7 @@ import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/mode
 import { cableAt, deviceLabel, itemOf, personOf, resolvePort, placeName, trace, type PortRef } from '@infradesk/model';
 import { locked, addPerson, removeSelection, showDevice, showItem, useStore } from '../model/store';
 import type { Cable, Doc, Task } from '@infradesk/model';
+import { ConnectionsTab } from './connections';
 import { NetworkTab } from './network';
 import { EvidenceTab, SecurityTab } from './security';
 import { targetName } from '../panels/dialogs';
@@ -141,7 +142,7 @@ export function CablesView() {
 }
 
 export function DevicesView() {
-  const [tab, setTab] = useState<'plan' | 'network'>('plan');
+  const [tab, setTab] = useState<'plan' | 'network' | 'connections'>('plan');
   const tabs = (
     <Segmented
       label="Bereich der Geräte"
@@ -150,10 +151,17 @@ export function DevicesView() {
       options={[
         { id: 'plan', label: 'Im Plan' },
         { id: 'network', label: 'Im Netz gefunden' },
+        { id: 'connections', label: 'Anbindungen' },
       ]}
     />
   );
   if (tab === 'plan') return <DeviceTable tabs={tabs} />;
+  if (tab === 'connections')
+    return (
+      <Page title="Geräte" info="Vergleicht, was Proxmox, Firewalls, Omada und Docker melden, mit dem Plan." tools={tabs}>
+        <ConnectionsTab />
+      </Page>
+    );
   return (
     <Page title="Geräte" info="Vergleicht, was im Netz antwortet, mit dem Plan." tools={tabs}>
       <NetworkTab />

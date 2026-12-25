@@ -14,6 +14,7 @@ const lan: Record<string, { mac?: string; ping?: boolean; open?: number[] }> = {
   '10.0.1.60': { open: [3389] },
 };
 const fake: Network = {
+  resolve: async (host) => host,
   ping: async (ip) => !!lan[ip]?.ping,
   port: async (ip, port) => (lan[ip]?.open?.includes(port) ? 'open' : 'silent'),
   neighbours: async () => new Map(Object.entries(lan).flatMap(([ip, h]) => (h.mac ? [[ip, h.mac] as const] : []))),

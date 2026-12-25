@@ -145,6 +145,7 @@ export interface Device {
   ip?: string;
   mac?: string;
   serial?: string;
+  firmware?: string;
   note?: string;
   bought?: string;
 }

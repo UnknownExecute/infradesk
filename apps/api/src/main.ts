@@ -14,8 +14,8 @@ if (HOST !== '127.0.0.1' && !config.server) {
   console.error('INFRADESK_HOST braucht auch INFRADESK_URL, sonst wären die Daten ohne Anmeldung erreichbar.');
   process.exit(1);
 }
-const { db, where } = await openData();
-const app = await createApp(db, resolve(root, 'apps/web/dist'), undefined, config);
+const { db, vault, where } = await openData();
+const app = await createApp(db, resolve(root, 'apps/web/dist'), undefined, config, vault);
 await app.listen(port, HOST);
 console.log(`InfraDesk läuft: ${config.url?.origin ?? `http://localhost:${port}`}`);
 console.log(`Datenbank: ${where}`);

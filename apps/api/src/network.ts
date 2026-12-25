@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { reverse } from 'node:dns/promises';
+import { lookup, reverse } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
-import { Socket } from 'node:net';
+import { BlockList, Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { isPrivateIp, normMac } from '@infradesk/model';
 
@@ -14,6 +14,8 @@ export interface Network {
   /** MAC-Adressen, die dieser Computer gerade kennt */
   neighbours(): Promise<Map<string, string>>;
   name(ip: string): Promise<string | undefined>;
+  /** Adresse eines Geräts, mit dem sich InfraDesk verbinden darf. Wirft mit einem Satz, wenn das nicht geht. */
+  resolve(host: string): Promise<string>;
 }
 
 const WINDOWS = process.platform === 'win32';
@@ -35,7 +37,22 @@ export function parseNeighbours(text: string): Map<string, string> {
   return out;
 }
 
+/** Der eigene Computer und Adressen ohne festes Gerät. Dort hat eine Anbindung nichts zu suchen. */
+const blocked = new BlockList();
+for (const [net, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['224.0.0.0', 3]] as const) blocked.addSubnet(net, bits);
+for (const [net, bits] of [['::', 127], ['fe80::', 10], ['ff00::', 8]] as const) blocked.addSubnet(net, bits, 'ipv6');
+export const mayConnect = (ip: string) => {
+  const plain = ip.replace(/^::ffff:(?=\d+\.)/i, '');
+  return !blocked.check(plain, plain.includes(':') ? 'ipv6' : 'ipv4');
+};
+
 export const realNetwork: Network = {
+  resolve: async (host) => {
+    const found = await lookup(host).catch(() => undefined);
+    if (!found) throw new Error(`„${host}“ ist im Netz nicht bekannt.`);
+    if (!mayConnect(found.address)) throw new Error('Diese Adresse gehört zu keinem Gerät im Netz.');
+    return found.address;
+  },
   // Windows meldet auch „Zielhost nicht erreichbar“ als Erfolg, nur echte Antworten nennen eine TTL
   ping: async (ip) => /ttl[=:]/i.test(await run('ping', WINDOWS ? ['-n', '1', '-w', '900', ip] : ['-c', '1', '-W', process.platform === 'darwin' ? '900' : '1', ip], 4000)),
   port: (ip, port, timeout = 800) =>

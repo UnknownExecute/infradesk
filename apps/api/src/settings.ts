@@ -1,6 +1,7 @@
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { Db } from './db';
+import { Vault } from './vault';
 
 /** Im Container lauscht der Dienst auf allen Adressen, nach außen steht der Webserver davor. */
 export const HOST = process.env.INFRADESK_HOST ?? '127.0.0.1';
@@ -17,5 +18,6 @@ export const isFree = (host: string, on: number) =>
 export async function openData() {
   const dir = resolve(process.env.INFRADESK_DATA ?? resolve(root, 'data/db'));
   const url = process.env.DATABASE_URL;
-  return { db: await Db.open({ url, dir }), where: url ? 'PostgreSQL-Server' : dir };
+  const vault = url || process.env.INFRADESK_SECRET ? Vault.from(process.env.INFRADESK_SECRET) : Vault.file(`${dir}.key`);
+  return { db: await Db.open({ url, dir }), vault, where: url ? 'PostgreSQL-Server' : dir };
 }

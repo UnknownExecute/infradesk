@@ -74,7 +74,7 @@ const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
 const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
 
 function createServer(plans: PlansService, versions: SupportService, scans: ScanService, user: User) {
-  const server = new McpServer({ name: 'infradesk', version: '0.8.2' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'infradesk', version: '0.9.0' }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
   const allowed = async () => (await plans.tenants(user)).filter((t) => t.ai !== 'off');
@@ -146,7 +146,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
     return drop({
       id: x.id, name: x.name, vendor: type.vendor, model: type.model, category: CATEGORY_LABEL[type.category],
       location: itemOf(d, x)?.name, unit: x.unit, room: itemOf(d, x) && placeName(d, itemOf(d, x)!), user: personOf(d, x)?.name,
-      ip: x.ip, mac: x.mac, serial: x.serial, bought: x.bought, note: x.note,
+      ip: x.ip, mac: x.mac, serial: x.serial, firmware: x.firmware, bought: x.bought, note: x.note,
       ports: type.ports.map((p) => {
         const id = portId(x.id, p.key);
         const cable = cableAt(d, id);

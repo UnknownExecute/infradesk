@@ -176,4 +176,26 @@ export const migrations = [
     primary key (user_id, hash)
   );
   `,
+  `
+  -- Anbindungen an Proxmox, Firewalls und Omada. "access" ist verschlüsselt, der Schlüssel liegt nicht in der Datenbank.
+  create table connections (
+    id uuid primary key,
+    tenant_id uuid not null references tenants,
+    kind text not null,
+    host text not null,
+    port int not null,
+    fingerprint text,
+    access text not null,
+    sites jsonb,
+    choices jsonb,
+    found jsonb,
+    fetched_at timestamptz,
+    error text,
+    created_at timestamptz not null default now()
+  );
+  create index connections_by_tenant on connections (tenant_id);
+  alter table connections enable row level security;
+  create policy own on connections to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  grant select, insert, update, delete on connections to infradesk_tenant;
+  `,
 ];

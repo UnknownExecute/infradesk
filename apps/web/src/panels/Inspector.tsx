@@ -170,7 +170,7 @@ function DevicePanel({ device }: { device: Device }) {
   const outageId = useStore((s) => s.outageId);
   const type = deviceType(device.typeId);
   const item = itemOf(doc, device);
-  const field = (key: 'ip' | 'mac' | 'serial' | 'bought' | 'note' | 'name', value: string) =>
+  const field = (key: 'ip' | 'mac' | 'serial' | 'firmware' | 'bought' | 'note' | 'name', value: string) =>
     update((d) => {
       const x = d.devices.find((y) => y.id === device.id)!;
       if (key === 'name') x.name = value;
@@ -257,6 +257,11 @@ function DevicePanel({ device }: { device: Device }) {
           <Field label="Seriennummer">
             <input className="field" value={device.serial ?? ''} onChange={(e) => field('serial', e.target.value)} />
           </Field>
+          <div className="col-span-2">
+            <Field label="Firmware">
+              <input className="field" value={device.firmware ?? ''} onChange={(e) => field('firmware', e.target.value)} />
+            </Field>
+          </div>
           <div className="col-span-2">
             <Field label="Notizen">
               <textarea className="field" rows={3} value={device.note ?? ''} onChange={(e) => field('note', e.target.value)} />

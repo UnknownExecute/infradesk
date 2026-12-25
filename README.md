@@ -68,6 +68,25 @@ Unter „Wartung“ gibt es wiederkehrende Sicherheitsaufgaben mit Checklisten, 
 
 Unter „Geräte“, „Im Netz gefunden“. Sucht in privaten Netzen bis 1024 Adressen über Ping, bekannte Ports und MAC-Adressen und vergleicht die Funde mit dem Plan. Der Plan ändert sich nur, wenn du einen Fund übernimmst.
 
+## Anbindungen
+
+Unter „Geräte“, „Anbindungen“ holt InfraDesk auf Knopfdruck, was Geräte über sich selbst sagen, und vergleicht es mit dem Plan. Je Kunde richtet ein Administrator nur ein, was es dort gibt.
+
+| | Was kommt | Zugang |
+| --- | --- | --- |
+| Proxmox | Server mit Version, VMs und Container mit IP-Adresse und Betriebssystem | API-Token mit der Rolle PVEAuditor |
+| OPNsense | Version, IPsec- und WireGuard-Tunnel | API-Schlüssel eines eigenen Benutzers |
+| FortiGate | Version, Seriennummer, IPsec-Tunnel | REST API Admin, nur lesend |
+| Omada Controller | Switches, Access Points und Router mit Firmware | Open API mit „Client Credentials“, Rolle nur zum Ansehen |
+| Docker | Container mit Version und Port | keiner: Befehl auf dem Server ausführen, Ausgabe einfügen |
+
+- InfraDesk ruft nur Adressen zum Lesen auf und ändert nichts an den Geräten. Der Plan ändert sich erst mit „Übernehmen“, gelöscht wird dabei nie etwas.
+- Betriebssystem und IP-Adresse einer VM kennt Proxmox nur, wenn in ihr der QEMU Guest Agent läuft.
+- Die Zugänge liegen verschlüsselt in der Datenbank und werden nie wieder angezeigt. Der Schlüssel dafür liegt in `data/db.key`, auf einem Server in `INFRADESK_SECRET`.
+- Selbst ausgestellte Zertifikate bestätigst du einmal anhand des Fingerabdrucks. Meldet sich später ein anderes, schickt InfraDesk nichts dorthin.
+- Der Computer oder Server mit InfraDesk muss die Geräte erreichen, zum Beispiel über VPN.
+- Verwaltet ein Omada Controller mehrere Standorte, wählst du die dieses Kunden aus. Die anderen werden nicht abgerufen.
+
 ## Entwickeln
 
 ```
@@ -82,16 +101,12 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.
 
 Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positionen, die Frontblende entsteht daraus.
-
-## Geplant
-
-Anbindungen wie Omada und Proxmox.
 
 ## Tasten
 

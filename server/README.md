@@ -54,7 +54,7 @@ Vorher sofort sichern. Dann die neuen Dateien über die alten kopieren, `.env` u
 
 ## Nur zum Testen, ohne Domain
 
-Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. Es lauscht nur auf `127.0.0.1` und braucht höchstens 2,3 GB Arbeitsspeicher. In `.env` reichen `DB_PASSWORD` und bei Bedarf `PORT` (sonst 5290).
+Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. Es lauscht nur auf `127.0.0.1` und braucht höchstens 2,3 GB Arbeitsspeicher. In `.env` reichen `DB_PASSWORD`, für Anbindungen `SECRET` und bei Bedarf `PORT` (sonst 5290).
 
 ```
 docker compose -f compose.test.yaml up -d --build

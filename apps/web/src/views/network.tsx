@@ -30,25 +30,32 @@ const LABEL: Record<HostState, { text: string; tone: string }> = {
 };
 const ORDER: HostState[] = ['conflict', 'new', 'moved', 'no-mac', 'known'];
 
-const setDevice = (id: string, host: FoundHost) =>
+/** Ein Fund aus dem Scan oder aus einer Anbindung */
+export interface Finding extends Pick<Device, 'mac' | 'serial' | 'firmware'> {
+  ip?: string;
+  name?: string;
+  ports: number[];
+  typeId?: string;
+}
+
+const setDevice = (id: string, host: Finding) =>
   useStore.getState().update((d) => {
     const x = d.devices.find((y) => y.id === id)!;
-    x.ip = host.ip;
-    if (host.mac) x.mac = host.mac;
+    for (const key of ['ip', 'mac', 'serial', 'firmware'] as const) if (host[key]) x[key] = host[key];
   });
 
 const SKIP = ['blank', 'cable-guide', 'patch', 'outlet', 'pdu'];
 
 /** Nimmt ein gefundenes Gerät in den Plan auf oder ordnet es einem vorhandenen zu. */
-function AdoptDialog({ host, onClose }: { host: FoundHost; onClose: () => void }) {
+export function AdoptDialog({ host, onClose }: { host: Finding; onClose: () => void }) {
   const doc = useStore((s) => s.doc);
   const { update, say } = useStore.getState();
-  const guess = guessType(host.ports);
+  const guess = host.typeId ?? guessType(host.ports);
   const [mode, setMode] = useState('new');
   const [typeId, setType] = useState(guess);
   const [name, setName] = useState(host.name?.split('.')[0] || nextName(doc, guess));
   const type = deviceType(typeId);
-  const places = doc.items.filter((i) => (type.units ? i.rack && firstFree(doc, i.id, type.units) !== undefined : ['desk', 'printer', 'ap', 'tv', 'cabinet', 'table'].includes(i.kind)));
+  const places = doc.items.filter((i) => (type.units ? i.rack && firstFree(doc, i.id, type.units) !== undefined : ['desk', 'printer', 'ap', 'tv', 'cabinet', 'table', 'gateway'].includes(i.kind)));
   const [place, setPlace] = useState('');
   const itemId = places.some((p) => p.id === place) ? place : '';
   const known = doc.devices.filter((d) => !SKIP.includes(deviceType(d.typeId).category)).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
@@ -62,7 +69,7 @@ function AdoptDialog({ host, onClose }: { host: FoundHost; onClose: () => void }
     else {
       const unit = type.units ? firstFree(doc, itemId, type.units) : undefined;
       if (unit !== undefined && !freeAt(doc, itemId, unit, type.units)) return;
-      const device: Device = { id: uid('d'), typeId, name: name.trim(), itemId, unit, ip: host.ip, mac: host.mac };
+      const device: Device = { id: uid('d'), typeId, name: name.trim(), itemId, unit, ip: host.ip, mac: host.mac, serial: host.serial, firmware: host.firmware };
       update((d) => void d.devices.push(device));
     }
     onClose();

@@ -15,5 +15,5 @@
     "test:e2e": "pnpm --filter @infradesk/web test:e2e",
     "reset-password": "pnpm --silent --filter @infradesk/api reset-password"
   },
-  "version": "0.8.2"
+  "version": "0.9.0"
 }

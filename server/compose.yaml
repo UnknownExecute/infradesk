@@ -17,6 +17,7 @@ services:
     restart: unless-stopped
     environment:
       INFRADESK_URL: https://${DOMAIN}
+      INFRADESK_SECRET: ${SECRET:-}
       DATABASE_URL: postgres://infradesk:${DB_PASSWORD:?DB_PASSWORD fehlt in der Datei .env}@db:5432/infradesk
     read_only: true
     tmpfs: [/tmp]

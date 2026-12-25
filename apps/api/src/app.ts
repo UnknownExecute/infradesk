@@ -15,14 +15,17 @@ import { PlansService } from './plans.service';
 import { realNetwork, type Network } from './network';
 import { NETWORK, ScanService } from './scan.service';
 import { SupportService } from './support.service';
+import { ConnectionsController } from './connections.controller';
+import { ConnectionsService } from './connections.service';
+import { Vault } from './vault';
 
 @Module({})
 class AppModule {
-  static with(db: Db, network: Network, config: Config): DynamicModule {
+  static with(db: Db, network: Network, config: Config, vault: Vault): DynamicModule {
     return {
       module: AppModule,
-      controllers: [ApiController, AuthController],
-      providers: [AuthService, PlansService, SupportService, ScanService, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
+      controllers: [ApiController, AuthController, ConnectionsController],
+      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }
@@ -64,8 +67,8 @@ const headers = ({ https }: Config) => (_: Request, res: Response, next: NextFun
   next();
 };
 
-export async function createApp(db: Db, webDir?: string, network = realNetwork, config = new Config()) {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network, config), { logger: ['error', 'warn'], bodyParser: false });
+export async function createApp(db: Db, webDir?: string, network = realNetwork, config = new Config(), vault = Vault.random()) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network, config, vault), { logger: ['error', 'warn'], bodyParser: false });
   // Davor steht dann genau ein Webserver, der die echte Adresse des Besuchers nennt
   if (config.https) app.set('trust proxy', 1);
   app.disable('x-powered-by');

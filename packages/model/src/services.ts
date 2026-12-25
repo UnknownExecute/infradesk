@@ -34,6 +34,8 @@ export const PRODUCTS: { id: string; name: string }[] = [
   { id: 'gitlab', name: 'GitLab' },
   { id: 'grafana', name: 'Grafana' },
   { id: 'keycloak', name: 'Keycloak' },
+  { id: 'opnsense', name: 'OPNsense' },
+  { id: 'fortios', name: 'FortiOS' },
   { id: 'msexchange', name: 'Microsoft Exchange' },
 ];
 export const productName = (id?: string) => (id ? (PRODUCTS.find((p) => p.id === id)?.name ?? id) : undefined);
