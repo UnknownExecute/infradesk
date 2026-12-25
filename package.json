@@ -1,0 +1,15 @@
+{
+  "name": "infradesk",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "pnpm --filter @infradesk/web dev",
+    "build": "pnpm --filter @infradesk/web build",
+    "build:single": "pnpm --filter @infradesk/web build:single",
+    "typecheck": "pnpm --filter @infradesk/web typecheck",
+    "test": "pnpm --filter @infradesk/web test",
+    "test:e2e": "pnpm --filter @infradesk/web test:e2e"
+  }
+}

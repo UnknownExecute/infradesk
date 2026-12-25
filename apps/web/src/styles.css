@@ -1,0 +1,190 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/archivo/wdth.css';
+
+@custom-variant dark (&:where([data-theme='dark'] *));
+
+@theme inline {
+  --font-sans: 'Archivo Variable', 'Segoe UI', system-ui, sans-serif;
+  --color-ground: var(--ground);
+  --color-panel: var(--panel);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-trace: var(--trace);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-good: var(--good);
+}
+
+:root {
+  color-scheme: light;
+  --ground: #dfe1e0;
+  --panel: #ffffff;
+  --sunk: #f0f1f0;
+  --ink: #17191a;
+  --soft: #5a6062;
+  --line: #d5d8d7;
+  --trace: #ff4a1c;
+  --bad: #c21d2e;
+  --warn: #8a5a00;
+  --good: #14794a;
+  --wall: #24282a;
+  --window: #a9d2e4;
+  --oak-a: #ecd9bd;
+  --oak-b: #e4cda9;
+  --oak-line: #d3b88f;
+  --carpet: #d3dad8;
+  --carpet-dot: #c3ccca;
+  --tile: #f3f3ef;
+  --tile-line: #dcdcd6;
+  --concrete: #f6f6f4;
+  --wood: #fbfaf7;
+  --wood-edge: #b9b4a8;
+  --fabric: #5b6c74;
+  --chair: #3e484d;
+  --wire: #6f787c;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #0f1112;
+  --panel: #1b1e1f;
+  --sunk: #272b2c;
+  --ink: #f1f3f2;
+  --soft: #a5adaf;
+  --line: #34393b;
+  --trace: #ff5c31;
+  --bad: #ff7280;
+  --warn: #f0b64a;
+  --good: #55cf93;
+  --wall: #c9cfd0;
+  --window: #3f7f99;
+  --oak-a: #3b3226;
+  --oak-b: #42382a;
+  --oak-line: #2e271d;
+  --carpet: #2a3232;
+  --carpet-dot: #343d3d;
+  --tile: #2b2d2d;
+  --tile-line: #383b3b;
+  --concrete: #232627;
+  --wood: #55524c;
+  --wood-edge: #75716a;
+  --fabric: #6f838c;
+  --chair: #8b979c;
+  --wire: #8d979b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  overflow: hidden;
+}
+button,
+[role='button'] {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--trace);
+  outline-offset: 2px;
+}
+svg.scene {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+svg.scene text {
+  font-family: var(--font-sans);
+}
+@layer components {
+.field {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  padding: 7px 10px;
+}
+.field:hover {
+  border-color: var(--soft);
+}
+.float {
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent),
+    0 10px 28px -12px rgb(0 0 0 / 0.35);
+}
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@keyframes led {
+  0%,
+  46%,
+  58%,
+  100% {
+    opacity: 1;
+  }
+  50%,
+  54% {
+    opacity: 0.25;
+  }
+}
+@keyframes enter-rack {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+.flow {
+  animation: flow 0.9s linear infinite;
+}
+.led {
+  animation: led 2.6s linear infinite;
+}
+.enter-rack {
+  animation: enter-rack 0.32s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.rise {
+  animation: rise 0.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow,
+  .led,
+  .enter-rack,
+  .rise {
+    animation: none;
+  }
+}
+@media print {
+  html,
+  body,
+  #root,
+  #root > div,
+  main {
+    height: auto !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+}

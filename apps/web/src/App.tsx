@@ -1,0 +1,298 @@
+import { AlertTriangle, Cable, Eye, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { parseDoc, resetDemo, startEmpty, useStore, type Layer, type View } from './model/store';
+import { ConnectDialog, SearchDialog, TaskDialog } from './panels/dialogs';
+import { Inspector } from './panels/Inspector';
+import { TraceStrip } from './panels/TraceStrip';
+import { PlanView } from './plan/PlanView';
+import { RackView } from './rack/RackView';
+import { Button, daysUntil, IconButton, Segmented } from './ui/kit';
+import { CablesView, DevicesView, download, MaintenanceView, PeopleView } from './views/tables';
+
+const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
+  { id: 'plan', label: 'Raumplan', icon: MapIcon },
+  { id: 'rack', label: 'Schränke', icon: Server },
+  { id: 'cables', label: 'Verkabelung', icon: Cable },
+  { id: 'devices', label: 'Geräte', icon: Monitor },
+  { id: 'people', label: 'Personen', icon: Users },
+  { id: 'maintenance', label: 'Wartung', icon: Wrench },
+];
+const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
+  { id: 'cables', label: 'Kabel', icon: Cable },
+  { id: 'names', label: 'Namen', icon: Tag },
+  { id: 'wifi', label: 'WLAN', icon: Wifi },
+  { id: 'service', label: 'Wartung', icon: Wrench },
+];
+
+function useTheme() {
+  const [dark, setDark] = useState(() => {
+    try {
+      const saved = localStorage.getItem('infradesk.theme');
+      if (saved) return saved === 'dark';
+    } catch {
+      /* ohne Speicher gilt die Systemeinstellung */
+    }
+    return matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }, [dark]);
+  const toggle = () => {
+    setDark(!dark);
+    try {
+      localStorage.setItem('infradesk.theme', dark ? 'light' : 'dark');
+    } catch {
+      /* nicht gespeichert */
+    }
+  };
+  return { dark, toggle };
+}
+
+function Menu() {
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState<'demo' | 'empty'>();
+  const box = useRef<HTMLDivElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return setConfirm(undefined);
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const entry = 'block min-h-10 w-full rounded-lg px-3 text-left text-sm hover:bg-sunk';
+  const run = (fn: () => void) => () => (setOpen(false), fn());
+  const say = useStore.getState().say;
+  return (
+    <div ref={box} className="relative">
+      <IconButton label="Weitere Aktionen" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <MoreHorizontal size={19} />
+      </IconButton>
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          const doc = parseDoc(await f.text());
+          if (!doc) return say('Diese Datei ist keine gültige InfraDesk-Sicherung.');
+          useStore.getState().replaceDoc(doc);
+          say('Sicherung geladen.');
+        }}
+      />
+      {open && (
+        <div className="float absolute top-11 right-0 z-50 w-64 p-1.5">
+          {confirm ? (
+            <div className="p-2 text-sm">
+              <p className="mb-3">Der aktuelle Plan wird ersetzt. Mit Rückgängig holst du ihn zurück, solange die Seite offen ist.</p>
+              <div className="flex gap-2">
+                <Button variant="solid" onClick={run(confirm === 'demo' ? resetDemo : startEmpty)}>
+                  Ersetzen
+                </Button>
+                <Button onClick={() => setConfirm(undefined)}>Abbrechen</Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button type="button" className={entry} onClick={run(() => download(`infradesk-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(useStore.getState().doc, null, 2), 'application/json'))}>
+                Als Datei sichern
+              </button>
+              <button type="button" className={entry} onClick={run(() => file.current?.click())}>
+                Sicherung laden
+              </button>
+              <button type="button" className={entry} onClick={() => setConfirm('empty')}>
+                Leeren Plan beginnen
+              </button>
+              <button type="button" className={entry} onClick={() => setConfirm('demo')}>
+                Beispielfirma laden
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanControls() {
+  const editing = useStore((s) => s.editing);
+  const layers = useStore((s) => s.layers);
+  const doc = useStore((s) => s.doc);
+  const { set, update, endGesture } = useStore.getState();
+  return (
+    <div className={`pointer-events-none absolute top-[68px] z-10 flex flex-wrap items-start gap-2 *:pointer-events-auto max-[799px]:left-3 ${editing ? 'left-[244px]' : 'left-4'}`}>
+      <div className="float p-1">
+        <Segmented
+          label="Modus"
+          value={editing ? 'edit' : 'view'}
+          onChange={(v) => set({ editing: v === 'edit', selection: undefined, traced: undefined, outageId: undefined })}
+          options={[
+            { id: 'view', label: 'Ansehen', icon: <Eye size={16} /> },
+            { id: 'edit', label: 'Einrichten', icon: <PencilRuler size={16} /> },
+          ]}
+        />
+      </div>
+      <div className="float flex p-1 max-[799px]:hidden" role="group" aria-label="Ebenen">
+        {LAYERS.map((l) => (
+          <button key={l.id} type="button" aria-pressed={layers[l.id]} onClick={() => set({ layers: { ...layers, [l.id]: !layers[l.id] } })} className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium hover:bg-sunk ${layers[l.id] ? '' : 'text-soft line-through decoration-1'}`}>
+            <l.icon size={16} />
+            {l.label}
+          </button>
+        ))}
+      </div>
+      {editing && (
+        <div className="float flex p-1 max-[1199px]:hidden">
+          {(['company', 'floor'] as const).map((k) => (
+            <input key={k} aria-label={k === 'company' ? 'Firma' : 'Etage'} className="min-h-9 w-32 rounded-lg bg-transparent px-2 text-sm font-medium hover:bg-sunk" value={doc[k]} onBlur={endGesture} onChange={(e) => update((d) => void (d[k] = e.target.value), k)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function App() {
+  const { dark, toggle } = useTheme();
+  const view = useStore((s) => s.view);
+  const doc = useStore((s) => s.doc);
+  const canUndo = useStore((s) => s.past.length > 0);
+  const canRedo = useStore((s) => s.future.length > 0);
+  const selection = useStore((s) => s.selection);
+  const editing = useStore((s) => s.editing);
+  const connectFrom = useStore((s) => s.connectFrom);
+  const searchOpen = useStore((s) => s.searchOpen);
+  const taskId = useStore((s) => s.taskId);
+  const toast = useStore((s) => s.toast);
+  const outageId = useStore((s) => s.outageId);
+  const { set, undo, redo } = useStore.getState();
+  const cameFrom = useRef<string>(undefined);
+  const last = useRef(view);
+  if (last.current !== view) {
+    cameFrom.current = last.current === 'rack' ? useStore.getState().rackId : undefined;
+    last.current = view;
+  }
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const typing = e.target instanceof HTMLElement && e.target.closest('input,textarea,select');
+      const k = e.key.toLowerCase();
+      if (mod && k === 'k') {
+        e.preventDefault();
+        if (!document.querySelector('dialog[open]')) set({ searchOpen: true });
+      }
+      if (typing || document.querySelector('dialog[open]')) return;
+      if (mod && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      }
+      if (mod && k === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [set, undo, redo]);
+
+  const overdue = doc.tasks.filter((t) => daysUntil(t.due) < 0).length;
+  const canvas = view === 'plan' || view === 'rack';
+  const failed = doc.devices.find((d) => d.id === outageId);
+
+  return (
+    <div className="relative h-full overflow-hidden">
+      {view === 'plan' && <PlanView fromRack={cameFrom.current} />}
+      {view === 'rack' && <RackView />}
+      {view === 'cables' && <CablesView />}
+      {view === 'devices' && <DevicesView />}
+      {view === 'people' && <PeopleView />}
+      {view === 'maintenance' && <MaintenanceView />}
+
+      <header className="absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-panel px-3 print:hidden">
+        <button type="button" onClick={() => set({ view: 'plan' })} className="mr-3 flex items-center gap-2.5 text-left">
+          <svg viewBox="0 0 32 32" className="size-8" aria-hidden>
+            <rect width="32" height="32" rx="7" fill="#ff4a1c" />
+            <path d="M8 8h16v12h-4v4h-8v-4H8z" fill="#fff" />
+            <path d="M12 11v4M16 11v4M20 11v4" stroke="#ff4a1c" strokeWidth="1.8" />
+          </svg>
+          <span className="leading-tight max-[1099px]:hidden">
+            <span className="block text-[15px] font-bold">InfraDesk</span>
+            <span className="block text-[13px] text-soft">
+              {doc.company}, {doc.floor}
+            </span>
+          </span>
+        </button>
+        <nav aria-label="Bereiche" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
+          {NAV.map((n) => (
+            <button
+              key={n.id}
+              type="button"
+              aria-current={view === n.id ? 'page' : undefined}
+              title={n.label}
+              onClick={() => set({ view: n.id, ...(n.id === 'plan' || n.id === 'rack' ? {} : { selection: undefined }) })}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
+            >
+              <n.icon size={17} />
+              <span className="max-[899px]:sr-only">{n.label}</span>
+              {n.id === 'maintenance' && overdue > 0 && (
+                <span className="grid size-5 place-items-center rounded-full bg-[#c21d2e] text-[13px] font-semibold text-white" title={`${overdue} überfällig`}>
+                  {overdue}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <button type="button" onClick={() => set({ searchOpen: true })} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-sunk px-3 text-sm text-soft hover:text-ink" aria-label="Suchen">
+          <Search size={16} />
+          <span className="max-[1099px]:hidden">Suchen</span>
+          <kbd className="font-sans text-[13px] max-[1099px]:hidden">Strg K</kbd>
+        </button>
+        <IconButton label="Rückgängig (Strg Z)" disabled={!canUndo} onClick={undo}>
+          <Undo2 size={18} />
+        </IconButton>
+        <IconButton label="Wiederholen (Strg Y)" disabled={!canRedo} onClick={redo} className="max-[599px]:hidden">
+          <Redo2 size={18} />
+        </IconButton>
+        <IconButton label={dark ? 'Helles Design' : 'Dunkles Design'} onClick={toggle} className="max-[599px]:hidden">
+          {dark ? <Sun size={18} /> : <Moon size={18} />}
+        </IconButton>
+        <Menu />
+      </header>
+
+      {view === 'plan' && <PlanControls />}
+      {canvas && <Inspector />}
+      {canvas && (
+        <div className={`pointer-events-none absolute bottom-4 z-10 flex justify-center *:pointer-events-auto max-[799px]:right-2 max-[799px]:left-2 ${selection ? 'right-[440px] max-[799px]:bottom-[44dvh]' : 'right-20'} ${view === 'rack' || editing ? 'left-[244px]' : 'left-4'}`}>
+          {failed ? (
+            <div className="float rise flex items-center gap-3 py-2 pr-2 pl-4 text-sm" role="status">
+              <AlertTriangle size={18} className="text-bad" />
+              <span>
+                Ausfall von <b>{failed.name}</b> wird durchgespielt
+              </span>
+              <Button onClick={() => set({ outageId: undefined })}>Beenden</Button>
+            </div>
+          ) : (
+            <TraceStrip />
+          )}
+        </div>
+      )}
+
+      {connectFrom && <ConnectDialog key={connectFrom} from={connectFrom} />}
+      {searchOpen && <SearchDialog />}
+      {taskId && <TaskDialog key={taskId} id={taskId} />}
+      {toast && (
+        <div role="status" className="rise fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-panel shadow-xl">
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}
