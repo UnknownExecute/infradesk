@@ -61,6 +61,9 @@ function details({ before, after }: Entry) {
   return [...new Set(text)].join(', ');
 }
 
+/** Leer heißt: von Hand geändert */
+const SOURCE: Record<string, string> = { 'ai-approved': 'Vorschlag der KI, freigegeben', ai: 'Von der KI eingetragen' };
+
 const when = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short' });
 
 export function LogView() {
@@ -95,6 +98,7 @@ export function LogView() {
             <div>
               <div className="font-medium">{g.actor}</div>
               <div className="text-soft">{when.format(new Date(g.at))}</div>
+              {SOURCE[g.source] && <div className="text-soft">{SOURCE[g.source]}</div>}
             </div>
             <ul className="min-w-0 space-y-1">
               {g.seq === 1 && <li className="font-medium">Kunde mit {g.total} Einträgen angelegt</li>}

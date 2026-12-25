@@ -1,6 +1,6 @@
 import { Minus, Plus, Maximize } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { outage, roomOf, splitPort, trace } from '@infradesk/model';
+import { outage, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
 import {
   addItem,
   addOpening,
@@ -10,18 +10,9 @@ import {
   type Selection,
 } from '../model/store';
 import type { Item, Opening, Room } from '@infradesk/model';
-import { dueTone, IconButton } from '../ui/kit';
+import { dueTone, IconButton, MARK } from '../ui/kit';
 import { drag, usePanZoom, type Box, type Insets } from '../ui/usePanZoom';
-import {
-  bounds,
-  placeOpening,
-  placeOutlet,
-  routes,
-  snap,
-  snapEdge,
-  tracePortOf,
-  type Pt,
-} from './geometry';
+import { bounds, routes, tracePortOf } from './geometry';
 import { PlanLibrary, type Tool } from './PlanLibrary';
 import { initials, ItemShape, OpeningShape, Patterns, RoomFloor, RoomShade, WALL } from './shapes';
 
@@ -59,6 +50,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
   useStore((s) => s.editing);
   useStore((s) => s.layers);
   useStore((s) => s.outageId);
+  const preview = useStore((s) => s.preview);
 
   const { ref, cam, fit, toWorld, startPan, zoomBy, multi } = usePanZoom(0.12, 12);
   const [drawing, setDrawing] = useState(false);
@@ -580,6 +572,29 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
               );
             })}
           </g>
+
+          {preview && (
+            <g data-preview pointerEvents="none" fill="none" strokeWidth={3 / k}>
+              {[...doc.rooms.map((r) => ({ ...r, turn: '' })), ...doc.items.map((i) => ({ id: i.id, x: i.x - i.w / 2 - 6, y: i.y - i.h / 2 - 6, w: i.w + 12, h: i.h + 12, turn: `rotate(${i.rot} ${i.x} ${i.y})` }))].map((b) => {
+                const mark = preview.marks.get(b.id) ?? (doc.devices.some((d) => d.itemId === b.id && preview.marks.has(d.id)) ? 'changed' : undefined);
+                return mark && <rect key={b.id} data-mark={mark} x={b.x} y={b.y} width={b.w} height={b.h} rx="5" transform={b.turn} stroke={MARK[mark]} />;
+              })}
+              {cables.filter((r) => preview.marks.has(r.cable.id)).map((r) => (
+                <path key={r.cable.id} d={r.d} stroke={MARK[preview.marks.get(r.cable.id)!]} strokeWidth="6" strokeOpacity=".6" />
+              ))}
+              {preview.before.items.filter((i) => !doc.items.some((x) => x.id === i.id)).map((i) => (
+                <g key={i.id} data-mark="gone" transform={`translate(${i.x} ${i.y}) rotate(${i.rot})`}>
+                  <g opacity=".4">
+                    <ItemShape item={i} />
+                  </g>
+                  <rect x={-i.w / 2 - 6} y={-i.h / 2 - 6} width={i.w + 12} height={i.h + 12} rx="5" stroke={MARK.gone} strokeDasharray={`${8 / k} ${5 / k}`} />
+                </g>
+              ))}
+              {preview.before.rooms.filter((r) => !doc.rooms.some((x) => x.id === r.id)).map((r) => (
+                <rect key={r.id} data-mark="gone" x={r.x} y={r.y} width={r.w} height={r.h} stroke={MARK.gone} strokeDasharray={`${8 / k} ${5 / k}`} />
+              ))}
+            </g>
+          )}
 
           {editing && selRoom && (
             <g>

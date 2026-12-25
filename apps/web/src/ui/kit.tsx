@@ -138,6 +138,9 @@ export function Dialog({
   );
 }
 
+/** Farben für Neues, Geändertes und Entferntes in der Vorschau */
+export const MARK = { new: '#16a35a', changed: '#e08a00', gone: '#d92c3f' };
+
 export const formatDate = (iso: string) => {
   const [y, m, d] = iso.split('-');
   return `${Number(d)}.${Number(m)}.${y}`;

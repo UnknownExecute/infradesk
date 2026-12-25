@@ -2,7 +2,7 @@
 
 Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung. Für mehrere Kunden, deren Daten in der Datenbank streng getrennt sind.
 
-Stand: **Stufe 1**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
+Stand: **Stufe 2**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
 
 ## Starten
 
@@ -23,6 +23,12 @@ Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite)
 | `INFRADESK_DATA` | anderer Ordner für die Datenbank |
 | `DATABASE_URL` | PostgreSQL-Server (ab 16) statt der eingebetteten Datenbank. Der Benutzer braucht das Recht `CREATEROLE`. |
 
+## KI anbinden
+
+Im Menü oben rechts unter „KI-Zugriff“ legst du je Kunde fest, was die KI darf. Voreinstellung ist „Aus“. Dort steht auch, wie sich Claude Desktop und Claude Code verbinden (MCP unter `/mcp`).
+
+Die KI liest Plan, Kabelwege, Ausfälle und Wartungen. Umbauten legt sie als Vorschlag an, den du in der Vorschau ansiehst und übernimmst oder ablehnst. Hat sich der Plan an derselben Stelle inzwischen geändert, wird der Vorschlag nicht übernommen.
+
 ## Entwickeln
 
 ```
@@ -36,8 +42,8 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 
 ## Aufbau
 
-- `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung und Prüfregeln. Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert und protokolliert.
+- `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.
@@ -46,7 +52,7 @@ Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positione
 
 ## Geplant
 
-KI-Anbindung über MCP, Dienste auf Servern, Wartung nach ISO 27001, Netzwerkscan, Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
+Dienste auf Servern, Wartung nach ISO 27001, Netzwerkscan, Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
 
 ## Tasten
 

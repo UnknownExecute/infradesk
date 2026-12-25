@@ -2,6 +2,7 @@ import { AlertTriangle, Cable, Eye, History, Monitor, Moon, MoreHorizontal, Penc
 import { useEffect, useRef, useState } from 'react';
 import { parseDoc, startEmpty, useStore, type Layer, type View } from './model/store';
 import { NameDialog, SyncStatus, TenantMenu } from './panels/tenants';
+import { AiDialog, PreviewBar, ProposalsButton } from './panels/ai';
 import { ConnectDialog, SearchDialog, TaskDialog } from './panels/dialogs';
 import { Inspector } from './panels/Inspector';
 import { TraceStrip } from './panels/TraceStrip';
@@ -32,6 +33,7 @@ function Menu() {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
+  const [ai, setAi] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -69,6 +71,7 @@ function Menu() {
           say('Sicherung geladen.');
         }}
       />
+      {ai && <AiDialog onClose={() => setAi(false)} />}
       {rename && <NameDialog onClose={() => setRename(false)} />}
       {open && (
         <div className="float absolute top-11 right-0 z-50 w-64 p-1.5">
@@ -84,7 +87,7 @@ function Menu() {
             </div>
           ) : (
             <>
-              <button type="button" className={entry} onClick={run(() => download(`infradesk-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(useStore.getState().doc, null, 2), 'application/json'))}>
+              <button type="button" className={entry} onClick={run(() => download(`infradesk-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(useStore.getState().preview?.before ?? useStore.getState().doc, null, 2), 'application/json'))}>
                 Als Datei sichern
               </button>
               <button type="button" className={entry} onClick={run(() => file.current?.click())}>
@@ -92,6 +95,9 @@ function Menu() {
               </button>
               <button type="button" className={entry} onClick={() => setConfirm(true)}>
                 Leeren Plan beginnen
+              </button>
+              <button type="button" className={entry} onClick={run(() => setAi(true))}>
+                KI-Zugriff
               </button>
               <button type="button" className={entry} onClick={run(() => setRename(true))}>
                 Deinen Namen ändern
@@ -108,14 +114,15 @@ function PlanControls() {
   const editing = useStore((s) => s.editing);
   const layers = useStore((s) => s.layers);
   const doc = useStore((s) => s.doc);
-  const { set, update, endGesture } = useStore.getState();
+  const preview = useStore((s) => s.preview);
+  const { set, update, endGesture, say } = useStore.getState();
   return (
     <div className={`pointer-events-none absolute top-[68px] z-10 flex flex-wrap items-start gap-2 *:pointer-events-auto max-[799px]:left-3 ${editing ? 'left-[244px]' : 'left-4'}`}>
       <div className="float p-1">
         <Segmented
           label="Modus"
           value={editing ? 'edit' : 'view'}
-          onChange={(v) => set({ editing: v === 'edit', selection: undefined, traced: undefined, outageId: undefined })}
+          onChange={(v) => (v === 'edit' && preview ? say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.') : set({ editing: v === 'edit', selection: undefined, traced: undefined, outageId: undefined }))}
           options={[
             { id: 'view', label: 'Ansehen', icon: <Eye size={16} /> },
             { id: 'edit', label: 'Einrichten', icon: <PencilRuler size={16} /> },
@@ -144,8 +151,9 @@ function PlanControls() {
 export function App({ theme: { dark, toggle } }: { theme: Theme }) {
   const view = useStore((s) => s.view);
   const doc = useStore((s) => s.doc);
-  const canUndo = useStore((s) => s.past.length > 0);
-  const canRedo = useStore((s) => s.future.length > 0);
+  const canUndo = useStore((s) => s.past.length > 0 && !s.preview);
+  const canRedo = useStore((s) => s.future.length > 0 && !s.preview);
+  const preview = useStore((s) => s.preview);
   const selection = useStore((s) => s.selection);
   const editing = useStore((s) => s.editing);
   const connectFrom = useStore((s) => s.connectFrom);
@@ -229,6 +237,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
           ))}
         </nav>
         <SyncStatus />
+        <ProposalsButton />
         <button type="button" onClick={() => set({ searchOpen: true })} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-sunk px-3 text-sm text-soft hover:text-ink" aria-label="Suchen">
           <Search size={16} />
           <span className="max-[1399px]:hidden">Suchen</span>
@@ -248,8 +257,8 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
 
       {view === 'plan' && <PlanControls />}
       {canvas && <Inspector />}
-      {canvas && (
-        <div className={`pointer-events-none absolute bottom-4 z-10 flex justify-center *:pointer-events-auto max-[799px]:right-2 max-[799px]:left-2 ${selection ? 'right-[440px] max-[799px]:bottom-[44dvh]' : 'right-20'} ${view === 'rack' || editing ? 'left-[244px]' : 'left-4'}`}>
+      {(canvas || preview) && (
+        <div className={`pointer-events-none absolute bottom-4 z-10 flex flex-col items-center gap-2 *:pointer-events-auto max-[799px]:right-2 max-[799px]:left-2 ${selection ? 'right-[440px] max-[799px]:bottom-[44dvh]' : 'right-20'} ${view === 'rack' || editing ? 'left-[244px]' : 'left-4'}`}>
           {failed ? (
             <div className="float rise flex items-center gap-3 py-2 pr-2 pl-4 text-sm" role="status">
               <AlertTriangle size={18} className="text-bad" />
@@ -259,8 +268,9 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
               <Button onClick={() => set({ outageId: undefined })}>Beenden</Button>
             </div>
           ) : (
-            <TraceStrip />
+            canvas && <TraceStrip />
           )}
+          <PreviewBar />
         </div>
       )}
 

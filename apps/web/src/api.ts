@@ -1,3 +1,5 @@
+import type { Change } from '@infradesk/model';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -19,9 +21,20 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?
   return data;
 }
 
+export type AiAccess = 'off' | 'propose' | 'log';
 export interface Tenant {
   id: string;
   name: string;
+  ai: AiAccess;
+}
+export interface Proposal {
+  id: string;
+  title: string;
+  reason: string;
+  rev: number;
+  steps: string[];
+  changes: Change[];
+  createdAt: string;
 }
 export interface AppState {
   user: { id: string; name: string } | null;

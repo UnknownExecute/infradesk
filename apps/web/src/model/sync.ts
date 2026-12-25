@@ -1,21 +1,27 @@
-import { entityKey, stable, toEntities, type Change, type Doc } from '@infradesk/model';
+import { applyChanges, confirm, diff, entityKey, outdated, type Confirmed, type Doc } from '@infradesk/model';
 import { create } from 'zustand';
-import { ApiError, api } from '../api';
+import { ApiError, api, type Proposal } from '../api';
 import { useStore } from './store';
 
 /** Hält den Plan im Browser und den Stand auf dem Server gleich. */
 
 type Status = 'saved' | 'saving' | 'offline';
-export const useSync = create<{ tenantId?: string; status: Status }>()(() => ({ status: 'saved' }));
+export const useSync = create<{
+  tenantId?: string;
+  status: Status;
+  /** Ändert sich, sobald ein Vorschlag dazukommt, wächst oder entschieden ist. Leer heißt: keiner offen. */
+  proposals: string;
+}>()(() => ({ status: 'saved', proposals: '' }));
 
 const DELAY = 250;
 const RETRY = 3000;
+const POLL = 3000;
 /** Mehr nimmt der Browser beim Schließen der Seite nicht mehr an */
 const KEEPALIVE_LIMIT = 60_000;
 
 let seq = 0;
 /** Was der Server zuletzt bestätigt hat */
-let confirmed = new Map<string, { json: string; rev: number }>();
+let confirmed: Confirmed = new Map();
 let confirmedDoc: Doc | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running: Promise<void> | undefined;
@@ -26,40 +32,25 @@ interface Plan {
   revs: Record<string, number>;
 }
 
-const dirty = () => confirmedDoc !== undefined && useStore.getState().doc !== confirmedDoc;
-
-function pending(doc: Doc) {
-  const changes: Change[] = [];
-  const json = new Map<string, string>();
-  for (const e of toEntities(doc)) {
-    const key = entityKey(e);
-    const text = stable(e.data);
-    json.set(key, text);
-    const old = confirmed.get(key);
-    if (old?.json !== text) changes.push({ ...e, base: old?.rev ?? 0 });
-  }
-  for (const [key, old] of confirmed) {
-    if (json.has(key)) continue;
-    const cut = key.indexOf('/');
-    changes.push({ kind: key.slice(0, cut) as Change['kind'], id: key.slice(cut + 1), base: old.rev, data: null });
-  }
-  return { changes, json };
-}
+const dirty = () => {
+  const { doc, preview } = useStore.getState();
+  return confirmedDoc !== undefined && (preview?.before ?? doc) !== confirmedDoc;
+};
 
 async function load(tenantId: string, keepView: boolean) {
   const plan = await api<Plan>('GET', `/tenants/${tenantId}/plan`);
-  confirmed = new Map(toEntities(plan.doc).map((e) => [entityKey(e), { json: stable(e.data), rev: plan.revs[entityKey(e)]! }]));
+  confirmed = confirm(plan.doc, plan.revs);
   seq = plan.seq;
   confirmedDoc = plan.doc;
   useStore.getState().loadDoc(plan.doc, keepView);
-  useSync.setState({ tenantId, status: 'saved' });
+  useSync.setState((s) => ({ tenantId, status: 'saved', proposals: s.tenantId === tenantId ? s.proposals : '' }));
 }
 
 async function send() {
   const { tenantId } = useSync.getState();
   while (tenantId && dirty()) {
     const { doc } = useStore.getState();
-    const { changes, json } = pending(doc);
+    const { changes, json } = diff(confirmed, doc);
     if (changes.length) {
       if (useSync.getState().status === 'saved') useSync.setState({ status: 'saving' });
       try {
@@ -99,18 +90,53 @@ export async function flush(): Promise<boolean> {
 export async function openTenant(tenantId: string) {
   if (!(await flush())) throw new Error('Die letzten Änderungen sind noch nicht gespeichert.');
   await load(tenantId, false);
+  await refresh();
 }
 
-/** Holt den neuen Stand, falls der Plan in einem anderen Fenster geändert wurde. */
+/** Holt den neuen Stand, falls die KI oder ein anderes Fenster etwas geändert hat. */
 async function refresh() {
   const { tenantId } = useSync.getState();
   if (!tenantId || running || dirty()) return;
   try {
-    const now = await api<{ seq: number }>('GET', `/tenants/${tenantId}/version`);
-    if (now.seq !== seq && !running && !dirty() && useSync.getState().tenantId === tenantId) await load(tenantId, true);
+    const now = await api<{ seq: number; proposals: string }>('GET', `/tenants/${tenantId}/version`);
+    if (useSync.getState().tenantId !== tenantId) return;
+    if (now.proposals !== useSync.getState().proposals) useSync.setState({ proposals: now.proposals });
+    const shown = useStore.getState().preview;
+    if (now.seq !== seq && !running && !dirty()) {
+      await load(tenantId, true);
+      if (shown) useStore.getState().say('Der Plan hat sich geändert, die Vorschau ist beendet.');
+    } else if (shown && !now.proposals.split(',').includes(`${shown.id}:${shown.rev}`)) {
+      useStore.getState().endPreview();
+      useStore.getState().say('Der Vorschlag hat sich geändert. Bitte noch einmal ansehen.');
+    }
   } catch {
     /* beim nächsten Mal */
   }
+}
+
+/** Zeigt einen Vorschlag im Plan. Liefert false, wenn er nicht mehr zum Plan passt. */
+export async function preview(p: Proposal): Promise<boolean> {
+  useStore.getState().endPreview();
+  if (!(await flush()) || !confirmedDoc || outdated(confirmed, p.changes).length) return false;
+  const before = confirmedDoc;
+  const marks = new Map(p.changes.filter((c) => c.data).map((c) => [c.id, confirmed.has(entityKey(c)) ? ('changed' as const) : ('new' as const)]));
+  const doc = applyChanges(before, p.changes);
+  useStore.getState().showPreview(doc, { id: p.id, rev: p.rev, before, marks });
+  // Dorthin springen, wo etwas zu sehen ist
+  const racks = new Set(p.changes.filter((c) => c.kind === 'device').map((c) => (c.data ?? before.devices.find((d) => d.id === c.id))?.itemId));
+  const rack = racks.size === 1 ? doc.items.find((i) => i.rack && racks.has(i.id)) : undefined;
+  const drawn = p.changes.some((c) => c.kind === 'room' || c.kind === 'opening' || (c.kind === 'item' && c.id !== rack?.id));
+  useStore.setState(rack && !drawn ? { view: 'rack', rackId: rack.id } : { view: 'plan' });
+  return true;
+}
+
+/** Übernimmt den Vorschlag, so wie er angezeigt wurde, oder lehnt ihn ab. */
+export async function decide(p: Proposal, accept: boolean) {
+  const { tenantId } = useSync.getState();
+  if (!(await flush())) throw new Error('Die letzten Änderungen sind noch nicht gespeichert.');
+  await api('POST', `/tenants/${tenantId}/proposals/${p.id}/${accept ? 'accept' : 'reject'}`, { rev: p.rev });
+  useStore.getState().endPreview();
+  await refresh();
 }
 
 useStore.subscribe((s, prev) => {
@@ -119,9 +145,10 @@ useStore.subscribe((s, prev) => {
   timer = setTimeout(flush, DELAY);
 });
 window.addEventListener('focus', refresh);
+setInterval(() => document.visibilityState === 'visible' && void refresh(), POLL);
 window.addEventListener('beforeunload', (e) => {
   if (!dirty()) return;
-  const body = JSON.stringify({ changes: pending(useStore.getState().doc).changes });
+  const body = JSON.stringify({ changes: diff(confirmed, useStore.getState().doc).changes });
   const { tenantId, status } = useSync.getState();
   if (!running && status !== 'offline' && body.length < KEEPALIVE_LIMIT)
     void fetch(`/api/tenants/${tenantId}/changes`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body });

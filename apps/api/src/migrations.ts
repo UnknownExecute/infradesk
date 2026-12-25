@@ -60,4 +60,28 @@ export const migrations = [
   grant select, insert on changes to infradesk_tenant;
   grant usage on sequence entities_ord_seq, changes_id_seq to infradesk_tenant;
   `,
+  `
+  -- 'off': die KI sieht den Kunden nicht, 'propose': sie darf lesen und vorschlagen,
+  -- 'log': dazu erledigte Wartungen direkt eintragen
+  alter table tenants add ai text not null default 'off' check (ai in ('off', 'propose', 'log'));
+
+  create table proposals (
+    id uuid primary key default gen_random_uuid(),
+    tenant_id uuid not null references tenants,
+    source text not null,
+    title text not null,
+    reason text not null default '',
+    status text not null default 'open' check (status in ('open', 'accepted', 'rejected', 'withdrawn')),
+    rev int not null default 1,
+    steps jsonb not null,
+    changes jsonb not null,
+    created_at timestamptz not null default now(),
+    decided_at timestamptz,
+    decided_by text
+  );
+  create index proposals_by_tenant on proposals (tenant_id, status);
+  alter table proposals enable row level security;
+  create policy own on proposals to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  grant select, insert, update on proposals to infradesk_tenant;
+  `,
 ];

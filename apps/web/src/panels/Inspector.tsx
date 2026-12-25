@@ -2,7 +2,8 @@ import { Cable as CableIcon, Copy, FlipHorizontal2, Plus, RotateCw, Trash2, Unpl
 import { useState, type ReactNode } from 'react';
 import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '@infradesk/model';
 import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '@infradesk/model';
-import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, today, uid, useStore } from '../model/store';
+import { today, uid } from '@infradesk/model';
+import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, useStore } from '../model/store';
 import type { Cable, Device, Item, PortDef, Room } from '@infradesk/model';
 import { FLOORS } from '../plan/shapes';
 import { rotateItem } from '../plan/PlanView';

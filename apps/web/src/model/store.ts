@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import {
-  cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, splitPort, toEntities,
-  type Cable, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
+  cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, toEntities,
+  completeTask, connectProblem, newCable, nextName, remove, today, uid,
+  type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
 } from '@infradesk/model';
 
 export type View = 'plan' | 'rack' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
@@ -11,14 +12,6 @@ export interface Selection {
   id: string;
 }
 export type Layer = 'cables' | 'names' | 'wifi' | 'service';
-
-export const uid = (prefix: string) =>
-  `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-
-export const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
-};
 
 /** Prüft eine Sicherungsdatei. Liefert nur Pläne, die der Server auch annimmt. */
 export function parseDoc(raw: string): Doc | undefined {
@@ -31,6 +24,16 @@ export function parseDoc(raw: string): Doc | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Vorschlag, der gerade im Plan gezeigt wird. Der Plan ist so lange nicht änderbar. */
+export interface Preview {
+  id: string;
+  rev: number;
+  /** Der gespeicherte Plan, zu dem die Vorschau zurückkehrt */
+  before: Doc;
+  /** Neue und geänderte Räume, Möbel, Geräte, Kabel */
+  marks: Map<string, 'new' | 'changed'>;
 }
 
 interface State {
@@ -52,6 +55,7 @@ interface State {
   cableColor: string;
   searchOpen: boolean;
   taskId?: string;
+  preview?: Preview;
   toast?: { text: string; key: number };
 
   /** Ändert das Dokument. Aufrufe mit gleichem `tag` werden zu einem Rückgängig-Schritt. */
@@ -61,6 +65,8 @@ interface State {
   redo: () => void;
   /** Ersetzt den Plan durch einen anderen. Lässt sich rückgängig machen. */
   replaceDoc: (doc: Doc) => void;
+  showPreview: (doc: Doc, preview: Preview) => void;
+  endPreview: () => void;
   /** Zeigt den Stand des Servers. `keepView` bleibt an derselben Stelle im Plan. */
   loadDoc: (doc: Doc, keepView: boolean) => void;
   set: (patch: Partial<State>) => void;
@@ -69,6 +75,11 @@ interface State {
   openRack: (rackId: string) => void;
   say: (text: string) => void;
 }
+
+const blocked = (): Partial<State> => {
+  queueMicrotask(() => useStore.getState().say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.'));
+  return {};
+};
 
 export const useStore = create<State>()((set, get) => ({
   userName: '',
@@ -83,6 +94,7 @@ export const useStore = create<State>()((set, get) => ({
 
   update: (fn, tag) =>
     set((s) => {
+      if (s.preview) return blocked();
       const doc = structuredClone(s.doc);
       fn(doc);
       const joined = tag !== undefined && tag === s.tag;
@@ -92,26 +104,32 @@ export const useStore = create<State>()((set, get) => ({
   undo: () =>
     set((s) => {
       const doc = s.past.at(-1);
-      if (!doc) return s;
+      if (!doc || s.preview) return s;
       return { ...clean(s, doc), past: s.past.slice(0, -1), future: [s.doc, ...s.future] };
     }),
   redo: () =>
     set((s) => {
       const doc = s.future[0];
-      if (!doc) return s;
+      if (!doc || s.preview) return s;
       return { ...clean(s, doc), past: [...s.past, s.doc], future: s.future.slice(1) };
     }),
   replaceDoc: (doc) =>
-    set((s) => ({
-      doc,
-      past: [...s.past, s.doc],
-      future: [],
-      view: 'plan',
-      rackId: undefined,
-      selection: undefined,
-      traced: undefined,
-      outageId: undefined,
-    })),
+    set((s) =>
+      s.preview
+        ? blocked()
+        : {
+            doc,
+            past: [...s.past, s.doc],
+            future: [],
+            view: 'plan',
+            rackId: undefined,
+            selection: undefined,
+            traced: undefined,
+            outageId: undefined,
+          },
+    ),
+  showPreview: (doc, preview) => set((s) => ({ ...clean(s, doc), preview, editing: false, taskId: undefined, connectFrom: undefined })),
+  endPreview: () => set((s) => (s.preview ? { ...clean(s, s.preview.before), preview: undefined } : s)),
   loadDoc: (doc, keepView) =>
     set((s) => ({
       ...(keepView
@@ -122,9 +140,10 @@ export const useStore = create<State>()((set, get) => ({
           }),
       past: [],
       future: [],
+      preview: undefined,
     })),
   set: (patch) => set(patch),
-  select: (selection) => set({ selection }),
+  select: (selection) => set((s) => ({ selection: s.preview && !exists(s.doc, selection) ? undefined : selection })),
   traceFrom: (traced) => set({ traced, outageId: undefined }),
   openRack: (rackId) => set({ view: 'rack', rackId }),
   say: (text) => {
@@ -160,31 +179,10 @@ function clean(s: State, doc: Doc): Partial<State> {
 
 const st = () => useStore.getState();
 
-const dropDevices = (doc: Doc, ids: Set<string>) => {
-  const gone = (port: string) => ids.has(splitPort(port)[0]);
-  doc.devices = doc.devices.filter((d) => !ids.has(d.id));
-  doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
-  doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
-  for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
-  for (const id of ids) delete doc.history[id];
-};
-
 export function removeSelection(sel: Selection) {
-  st().update((doc) => {
-    if (sel.type === 'item') {
-      dropDevices(doc, new Set(doc.devices.filter((d) => d.itemId === sel.id).map((d) => d.id)));
-      doc.items = doc.items.filter((i) => i.id !== sel.id);
-      doc.tasks = doc.tasks.filter((t) => t.targetId !== sel.id);
-      delete doc.history[sel.id];
-    } else if (sel.type === 'device') dropDevices(doc, new Set([sel.id]));
-    else if (sel.type === 'cable') doc.cables = doc.cables.filter((c) => c.id !== sel.id);
-    else if (sel.type === 'room') doc.rooms = doc.rooms.filter((r) => r.id !== sel.id);
-    else if (sel.type === 'opening') doc.openings = doc.openings.filter((o) => o.id !== sel.id);
-    else if (sel.type === 'person') {
-      doc.people = doc.people.filter((p) => p.id !== sel.id);
-      doc.items.forEach((i) => i.personId === sel.id && delete i.personId);
-    }
-  });
+  if (sel.type === 'port') return;
+  const { type, id } = sel;
+  st().update((doc) => remove(doc, type, id));
   useStore.setState((s) => clean(s, s.doc));
 }
 
@@ -212,28 +210,6 @@ export const addPerson = (p: Omit<Person, 'id'>) => {
   return n;
 };
 
-const PREFIX: Partial<Record<string, string>> = {
-  switch: 'SW', router: 'RT', server: 'SRV', nas: 'NAS', ups: 'USV', pc: 'PC', laptop: 'NB', phone: 'TEL',
-  printer: 'DR', ap: 'AP', tv: 'TV',
-};
-
-/** Nächster freier Name nach dem Muster SW-03. */
-export function nextName(doc: Doc, typeId: string) {
-  const type = deviceType(typeId);
-  const prefix = PREFIX[type.category];
-  if (!prefix) {
-    if (type.category !== 'patch') return type.model;
-    const used = new Set(doc.devices.map((d) => d.name));
-    const letter = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((l) => !used.has(`Patchfeld ${l}`));
-    return `Patchfeld ${letter ?? doc.devices.length}`;
-  }
-  const max = Math.max(
-    0,
-    ...doc.devices.map((d) => Number(new RegExp(`^${prefix}-(\\d+)`).exec(d.name)?.[1] ?? 0)),
-  );
-  return `${prefix}-${`${max + 1}`.padStart(2, '0')}`;
-}
-
 export function addDevice(typeId: string, itemId: string, unit?: number): Device | undefined {
   const { doc, update, select } = st();
   if (unit !== undefined && !freeAt(doc, itemId, unit, deviceType(typeId).units)) return undefined;
@@ -243,24 +219,6 @@ export function addDevice(typeId: string, itemId: string, unit?: number): Device
   return device;
 }
 
-export function firstFree(doc: Doc, rackId: string, size: number) {
-  const units = doc.items.find((i) => i.id === rackId)?.rack?.units ?? 0;
-  for (let u = units - size + 1; u >= 1; u--) if (freeAt(doc, rackId, u, size)) return u;
-  return undefined;
-}
-
-/** Warum zwei Ports nicht zusammenpassen, sonst undefined. */
-export function connectProblem(doc: Doc, a: string, b: string): string | undefined {
-  const pa = resolvePort(doc, a);
-  const pb = resolvePort(doc, b);
-  if (!pa || !pb) return 'Diesen Port gibt es nicht mehr.';
-  if (pa.device.id === pb.device.id) return 'Beide Ports gehören zum selben Gerät.';
-  if ((pa.def.kind === 'sfp') !== (pb.def.kind === 'sfp'))
-    return 'SFP und RJ45 passen nicht zusammen.';
-  if (cableAt(doc, a) || cableAt(doc, b)) return 'An diesem Port steckt schon ein Kabel.';
-  return undefined;
-}
-
 export function connect(a: string, b: string): boolean {
   const { doc, update, say, cableColor } = st();
   const problem = connectProblem(doc, a, b);
@@ -268,16 +226,9 @@ export function connect(a: string, b: string): boolean {
     say(problem);
     return false;
   }
-  const pa = resolvePort(doc, a)!;
-  const inWall = pa.def.side === 'rear' && !!pa.def.through && !!resolvePort(doc, b)!.def.through;
-  const cable: Cable = {
-    id: uid('c'),
-    a,
-    b,
-    color: inWall ? '#8b9096' : cableColor,
-    type: pa.def.kind === 'sfp' ? 'LWL' : inWall ? 'Cat7' : 'Cat6a',
-  };
+  const cable = newCable(doc, a, b, cableColor);
   update((d) => void d.cables.push(cable));
+  if (st().preview) return false;
   useStore.setState({ selection: { type: 'port', id: a }, traced: a, outageId: undefined, connectFrom: undefined });
   return true;
 }
@@ -289,28 +240,7 @@ export function addHistory(targetId: string, text: string) {
   });
 }
 
-export function addMonths(date: string, months: number) {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  const last = new Date(y, m - 1 + months + 1, 0).getDate();
-  const n = new Date(y, m - 1 + months, Math.min(d, last));
-  return `${n.getFullYear()}-${`${n.getMonth() + 1}`.padStart(2, '0')}-${`${n.getDate()}`.padStart(2, '0')}`;
-}
-
-export function finishTask(taskId: string, note: string) {
-  st().update((doc) => {
-    const t = doc.tasks.find((x) => x.id === taskId)!;
-    (doc.history[t.targetId] ??= []).unshift({
-      id: uid('h'),
-      date: today(),
-      text: note.trim() ? `${t.title}: ${note.trim()}` : t.title,
-      by: st().userName,
-    });
-    if (t.everyMonths > 0) {
-      t.due = addMonths(today(), t.everyMonths);
-      t.steps.forEach((s) => (s.done = false));
-    } else doc.tasks = doc.tasks.filter((x) => x.id !== taskId);
-  });
-}
+export const finishTask = (taskId: string, note: string) => st().update((doc) => completeTask(doc, taskId, st().userName, note));
 
 export const startEmpty = () => {
   st().replaceDoc({ ...emptyDoc(), company: st().doc.company });

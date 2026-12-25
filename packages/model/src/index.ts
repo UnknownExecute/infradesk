@@ -4,3 +4,7 @@ export * from './graph';
 export * from './demo';
 export * from './entities';
 export * from './validate';
+export * from './placement';
+export * from './commands';
+export * from './operations';
+export * from './diff';

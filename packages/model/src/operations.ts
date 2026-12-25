@@ -1,0 +1,370 @@
+import { z } from 'zod';
+import { DEVICE_TYPES, deviceType } from './catalog';
+import { completeTask, connectProblem, firstFree, newCable, nextName, remove, today, uid } from './commands';
+import { cableAt, deviceLabel, freeAt, itemOf, portId, resolvePort, roomOf } from './graph';
+import { placeOpening, placeOutlet, snap } from './placement';
+import type { Device, Doc, Item, ItemKind, PortDef, Room } from './types';
+
+/**
+ * Bauanweisungen, mit denen eine KI den Plan verändert. Sie nennt Dinge beim Namen,
+ * Kennungen und freie Plätze ergänzt InfraDesk.
+ */
+export class OperationError extends Error {}
+const fail = (text: string): never => {
+  throw new OperationError(text);
+};
+
+const ref = z.string().min(1).describe('Name oder ID');
+const port = z.object({
+  device: ref.describe('Gerät, Dose oder Patchfeld: Name oder ID'),
+  port: z.string().optional().describe('Portbezeichnung, z. B. "5", "LAN 1", "WAN". Rückseite von Patchfeld und Dose: "r5". Weglassen bei nur einem Port.'),
+});
+const cm = z.number().describe('Zentimeter');
+const rot = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('JJJJ-MM-TT');
+
+export const Operation = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('add_room'), name: z.string(), x: cm, y: cm, w: cm, h: cm, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']).optional() })
+    .describe('Raum. x und y sind die linke obere Ecke, benachbarte Räume teilen sich eine Kante.'),
+  z.object({ op: z.literal('add_opening'), kind: z.enum(['door', 'window']), x: cm, y: cm, width: cm.optional() })
+    .describe('Tür oder Fenster, rastet an der nächsten Wand ein'),
+  z.object({ op: z.literal('add_person'), name: z.string(), role: z.string().optional(), email: z.string().optional(), phone: z.string().optional(), desk: ref.optional().describe('Schreibtisch, an dem die Person sitzt') }),
+  z.object({
+    op: z.literal('add_item'),
+    kind: z.enum(['desk', 'outlet', 'ap', 'printer', 'rack', 'table', 'sofa', 'plant', 'cabinet', 'kitchen', 'tv']),
+    name: z.string(),
+    room: ref.optional().describe('Raum, in dem InfraDesk einen freien Platz sucht. Alternative zu x und y.'),
+    x: cm.optional().describe('Mittelpunkt'), y: cm.optional().describe('Mittelpunkt'), rotation: rot.optional(),
+    units: z.number().int().min(1).max(60).optional().describe('Nur rack: Höheneinheiten'),
+    purpose: z.enum(['network', 'server']).optional().describe('Nur rack'),
+  }).describe('Möbel, Schrank, Netzwerkdose, Access Point oder Drucker. Dose, Access Point, Drucker und Display bekommen ihr Gerät automatisch, mit demselben Namen.'),
+  z.object({
+    op: z.literal('add_device'), type: z.string().describe('ID aus list_device_types'), name: z.string().optional(),
+    at: ref.describe('Schrank oder Schreibtisch: Name oder ID, bei Schreibtischen auch der Name der Person'),
+    unit: z.number().int().min(1).optional().describe('Unterste belegte Höheneinheit, 1 ist ganz unten. Weglassen für den obersten freien Platz.'),
+    ip: z.string().optional(), serial: z.string().optional(), bought: date.optional(), note: z.string().optional(),
+  }),
+  z.object({
+    op: z.literal('connect'), from: port, to: port, color: z.string().optional().describe('Hexfarbe'),
+    type: z.enum(['Cat6a', 'Cat7', 'LWL', 'DAC']).optional(), length: z.number().min(0).optional().describe('Meter'), label: z.string().optional(),
+  }).describe('Kabel zwischen zwei freien Ports. Weg vom Arbeitsplatz: PC zu Dose "1", Dose "r1" zu Patchfeld "r5", Patchfeld "5" zu Switch.'),
+  z.object({ op: z.literal('disconnect'), port }),
+  z.object({ op: z.literal('seat'), person: ref, desk: ref.nullable().describe('null: Person hat keinen Platz') }),
+  z.object({
+    op: z.literal('update_device'), device: ref, name: z.string().optional(), ip: z.string().optional(), serial: z.string().optional(),
+    bought: date.optional(), note: z.string().optional().describe('Ersetzt die bisherige Notiz'), unit: z.number().int().min(1).optional(), at: ref.optional(),
+  }),
+  z.object({ op: z.literal('update_person'), person: ref, name: z.string().optional(), role: z.string().optional(), email: z.string().optional(), phone: z.string().optional() }),
+  z.object({ op: z.literal('update_item'), item: ref, name: z.string().optional(), x: cm.optional(), y: cm.optional(), rotation: rot.optional(), units: z.number().int().min(1).max(60).optional() }),
+  z.object({ op: z.literal('update_room'), room: ref, name: z.string().optional(), x: cm.optional(), y: cm.optional(), w: cm.optional(), h: cm.optional() }),
+  z.object({ op: z.literal('set_vlan'), port, vlan: z.number().int().min(1).max(4094).nullable() }),
+  z.object({
+    op: z.literal('add_maintenance'), title: z.string(), target: ref.describe('Gerät oder Schrank'), due: date,
+    every_months: z.number().int().min(0).max(120).describe('0 für einmalig'), steps: z.array(z.string()).optional(),
+  }),
+  z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin'),
+]);
+export type Operation = z.infer<typeof Operation>;
+
+/* ---------- Suchen ---------- */
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function pick<T extends { id: string }>(list: T[], wanted: string, what: string, name: (x: T) => string, where: (x: T) => string): T {
+  const byId = list.find((x) => x.id === wanted);
+  if (byId) return byId;
+  const hits = list.filter((x) => same(name(x), wanted));
+  if (hits.length === 1) return hits[0]!;
+  if (hits.length) return fail(`${what} „${wanted}“ gibt es mehrfach. Nimm die ID: ${hits.map((x) => `${x.id} (${where(x)})`).join(', ')}`);
+  const near = list.filter((x) => name(x).toLowerCase().includes(wanted.trim().toLowerCase())).slice(0, 5);
+  return fail(`${what} „${wanted}“ gibt es nicht.${near.length ? ` Ähnlich: ${near.map(name).join(', ')}` : ''}`);
+}
+
+export const findRoom = (doc: Doc, r: string) => pick(doc.rooms, r, 'Raum', (x) => x.name, (x) => `${x.w} × ${x.h} cm`);
+export const findPerson = (doc: Doc, r: string) => pick(doc.people, r, 'Person', (x) => x.name, (x) => x.role);
+export const findDevice = (doc: Doc, r: string) =>
+  pick(doc.devices, r, 'Gerät', (x) => x.name, (x) => [itemOf(doc, x)?.name, x.unit && `HE ${x.unit}`].filter(Boolean).join(', '));
+export function findItem(doc: Doc, r: string): Item {
+  const person = doc.people.filter((p) => same(p.name, r));
+  const seat = person.length === 1 && doc.items.find((i) => i.personId === person[0]!.id);
+  return seat || pick(doc.items, r, 'Möbel oder Schrank', (x) => x.name, (x) => roomOf(doc, x)?.name ?? 'ohne Raum');
+}
+/** Gerät oder Möbel, an dem eine Wartung hängen kann */
+export function findTarget(doc: Doc, r: string): Device | Item {
+  try {
+    return findDevice(doc, r);
+  } catch (e) {
+    if (doc.items.some((i) => i.id === r || same(i.name, r))) return findItem(doc, r);
+    throw e;
+  }
+}
+
+export function findPort(doc: Doc, p: { device: string; port?: string }): string {
+  const device = findDevice(doc, p.device);
+  const { ports } = deviceType(device.typeId);
+  const front = ports.filter((x) => x.side === 'front' || !x.through);
+  const listed = (list: PortDef[]) => list.map((x) => x.key).join(', ');
+  if (p.port === undefined) {
+    if (front.length === 1) return portId(device.id, front[0]!.key);
+    return fail(ports.length ? `${device.name} hat mehrere Ports. Gib einen an: ${listed(ports)}` : `${device.name} hat keine Netzwerkports.`);
+  }
+  const wanted = p.port.trim();
+  const def = ports.find((x) => same(x.key, wanted)) ?? ports.find((x) => same(x.label, wanted));
+  return def ? portId(device.id, def.key) : fail(`${device.name} hat keinen Port „${wanted}“. Vorhanden: ${listed(ports) || 'keiner'}`);
+}
+
+/* ---------- Platzieren ---------- */
+
+const SIZE: Record<ItemKind, { w: number; h: number; typeId?: string }> = {
+  desk: { w: 160, h: 80 }, outlet: { w: 18, h: 10, typeId: 'outlet-2' }, ap: { w: 24, h: 24, typeId: 'eap670' },
+  printer: { w: 60, h: 60, typeId: 'printer' }, rack: { w: 80, h: 80 }, table: { w: 200, h: 100 }, sofa: { w: 170, h: 70 },
+  plant: { w: 50, h: 50 }, cabinet: { w: 120, h: 40 }, kitchen: { w: 300, h: 60 }, tv: { w: 130, h: 12, typeId: 'tv' },
+};
+const WALL = 15;
+
+/** Platzbedarf samt Stuhl vor dem Schreibtisch */
+function footprint(i: Pick<Item, 'kind' | 'x' | 'y' | 'w' | 'h' | 'rot'>) {
+  const turned = i.rot % 180 !== 0;
+  const w = turned ? i.h : i.w;
+  const h = turned ? i.w : i.h;
+  const box = { l: i.x - w / 2, t: i.y - h / 2, r: i.x + w / 2, b: i.y + h / 2 };
+  if (i.kind === 'desk') {
+    if (i.rot === 0) box.b += 70;
+    else if (i.rot === 90) box.l -= 70;
+    else if (i.rot === 180) box.t -= 70;
+    else box.r += 70;
+  }
+  return box;
+}
+
+function freeSpot(doc: Doc, room: Room, item: Omit<Item, 'id' | 'x' | 'y'>): { x: number; y: number } {
+  const onWall = item.kind === 'outlet';
+  const others = doc.items.filter((i) => (onWall ? i.kind === 'outlet' : i.kind !== 'outlet' && i.kind !== 'ap')).map(footprint);
+  const gap = onWall ? 30 : 10;
+  if (onWall) {
+    for (const y of [room.y, room.y + room.h])
+      for (let x = room.x + 60; x < room.x + room.w - 30; x += 20) {
+        const at = placeOutlet([room], { x, y });
+        if (!others.some((o) => at.x > o.l - gap && at.x < o.r + gap && Math.abs(at.y - (o.t + o.b) / 2) < 20)) return at;
+      }
+  } else
+    for (let y = room.y + WALL; y < room.y + room.h; y += 10)
+      for (let x = room.x + WALL; x < room.x + room.w; x += 10) {
+        const zero = footprint({ ...item, x: 0, y: 0 });
+        const at = { x: x - zero.l, y: y - zero.t };
+        const box = footprint({ ...item, ...at });
+        if (box.r > room.x + room.w - WALL || box.b > room.y + room.h - WALL) continue;
+        if (!others.some((o) => box.l < o.r + gap && box.r > o.l - gap && box.t < o.b + gap && box.b > o.t - gap)) return at;
+      }
+  return fail(`In „${room.name}“ ist kein Platz mehr für „${item.name}“.`);
+}
+
+function rackUnit(doc: Doc, rack: Item, typeId: string, unit: number | undefined, except?: string): number {
+  const size = deviceType(typeId).units;
+  if (!size) return fail(`${deviceType(typeId).model} passt nicht in einen Schrank.`);
+  if (unit === undefined) return firstFree(doc, rack.id, size) ?? fail(`In „${rack.name}“ ist kein Platz mehr für ${size} HE.`);
+  if (freeAt(doc, rack.id, unit, size, except)) return unit;
+  const free = Array.from({ length: rack.rack!.units }, (_, i) => i + 1).filter((u) => freeAt(doc, rack.id, u, size, except));
+  return fail(`HE ${unit} in „${rack.name}“ ist belegt oder liegt außerhalb. Frei für ${size} HE: ${free.join(', ') || 'keine'}`);
+}
+
+const assign = <T extends object>(target: T, patch: Partial<T>) => {
+  for (const [k, v] of Object.entries(patch)) if (v !== undefined) (target as Record<string, unknown>)[k] = v;
+};
+
+const counted = (n: number, one: string, many: string) => n > 0 && `${n} ${n === 1 ? one : many}`;
+
+/* ---------- Ausführen ---------- */
+
+/** Führt eine Anweisung auf `doc` aus und beschreibt das Ergebnis in einem Satz. */
+export function run(doc: Doc, o: Operation): string {
+  switch (o.op) {
+    case 'add_room': {
+      if (o.w < 80 || o.h < 80) return fail('Ein Raum braucht mindestens 80 × 80 cm.');
+      doc.rooms.push({ id: uid('r'), name: o.name, x: o.x, y: o.y, w: o.w, h: o.h, floor: o.floor ?? 'carpet' });
+      return `Raum ${o.name} angelegt`;
+    }
+    case 'add_opening': {
+      const len = o.width ?? (o.kind === 'door' ? 90 : 160);
+      const at = placeOpening(doc.rooms, o, len);
+      if (!at) return fail('Türen und Fenster brauchen eine Wand. Lege zuerst einen Raum an.');
+      doc.openings.push({ id: uid('o'), kind: o.kind, len, flip: 0, ...at });
+      return o.kind === 'door' ? 'Tür angelegt' : 'Fenster angelegt';
+    }
+    case 'add_person': {
+      const id = uid('p');
+      doc.people.push({ id, name: o.name, role: o.role ?? '', email: o.email, phone: o.phone });
+      if (o.desk) seat(doc, id, findItem(doc, o.desk));
+      return `Person ${o.name} angelegt`;
+    }
+    case 'add_item': {
+      const { typeId, ...size } = SIZE[o.kind];
+      const item: Omit<Item, 'x' | 'y'> = {
+        id: uid('i'), kind: o.kind, name: o.name, ...size, rot: o.rotation ?? 0,
+        ...(o.kind === 'rack' ? { rack: { units: o.units ?? 24, purpose: o.purpose ?? 'network' } } : {}),
+      };
+      let at: { x: number; y: number };
+      if (o.x !== undefined && o.y !== undefined) at = o.kind === 'outlet' ? placeOutlet(doc.rooms, { x: o.x, y: o.y }) : { x: snap(o.x, 5), y: snap(o.y, 5) };
+      else if (o.room) at = freeSpot(doc, findRoom(doc, o.room), item);
+      else return fail(`Für „${o.name}“ fehlt der Raum oder die Position.`);
+      doc.items.push({ ...item, ...at });
+      if (typeId) doc.devices.push({ id: uid('d'), typeId, name: o.name, itemId: item.id });
+      return `${o.name} angelegt`;
+    }
+    case 'add_device': {
+      if (!DEVICE_TYPES.some((t) => t.id === o.type)) return fail(`Den Gerätetyp „${o.type}“ gibt es nicht. Siehe list_device_types.`);
+      const at = findItem(doc, o.at);
+      const name = o.name ?? nextName(doc, o.type);
+      if (doc.devices.some((d) => same(d.name, name) && !['blank', 'cable-guide'].includes(deviceType(d.typeId).category))) return fail(`Ein Gerät „${name}“ gibt es schon.`);
+      if (!at.rack && deviceType(o.type).units) return fail(`${deviceType(o.type).model} gehört in einen Schrank, „${at.name}“ ist keiner.`);
+      const unit = at.rack ? rackUnit(doc, at, o.type, o.unit) : undefined;
+      doc.devices.push({ id: uid('d'), typeId: o.type, name, itemId: at.id, unit, ip: o.ip, serial: o.serial, bought: o.bought, note: o.note });
+      return `${name} in ${at.name}${unit ? `, HE ${unit}` : ''} angelegt`;
+    }
+    case 'connect': {
+      const a = findPort(doc, o.from);
+      const b = findPort(doc, o.to);
+      const label = (p: string) => `${resolvePort(doc, p)!.device.name}:${resolvePort(doc, p)!.def.key}`;
+      const problem = connectProblem(doc, a, b);
+      if (problem) return fail(`${label(a)} und ${label(b)}: ${problem}`);
+      const cable = newCable(doc, a, b, o.color ?? '#2f7de1');
+      assign(cable, { type: o.type, length: o.length, label: o.label });
+      doc.cables.push(cable);
+      return `Kabel ${label(a)} nach ${label(b)} gesteckt`;
+    }
+    case 'disconnect': {
+      const id = findPort(doc, o.port);
+      const cable = cableAt(doc, id) ?? fail(`An ${o.port.device} steckt dort kein Kabel.`);
+      remove(doc, 'cable', cable.id);
+      return `Kabel an ${o.port.device} abgezogen`;
+    }
+    case 'seat': {
+      const person = findPerson(doc, o.person);
+      const desk = o.desk === null ? undefined : findItem(doc, o.desk);
+      if (desk) seat(doc, person.id, desk);
+      else doc.items.forEach((i) => i.personId === person.id && delete i.personId);
+      return desk ? `${person.name} sitzt an ${desk.name}` : `${person.name} hat keinen Platz mehr`;
+    }
+    case 'update_device': {
+      const d = findDevice(doc, o.device);
+      const before = d.name;
+      if (o.at !== undefined || o.unit !== undefined) {
+        const at = o.at === undefined ? itemOf(doc, d)! : findItem(doc, o.at);
+        if (!at.rack && deviceType(d.typeId).units) return fail(`${d.name} gehört in einen Schrank, „${at.name}“ ist keiner.`);
+        const unit = at.rack ? rackUnit(doc, at, d.typeId, o.unit, d.id) : undefined;
+        d.itemId = at.id;
+        if (unit === undefined) delete d.unit;
+        else d.unit = unit;
+      }
+      assign(d, { name: o.name, ip: o.ip, serial: o.serial, bought: o.bought, note: o.note });
+      return `${before} geändert`;
+    }
+    case 'update_person': {
+      const p = findPerson(doc, o.person);
+      const before = p.name;
+      assign(p, { name: o.name, role: o.role, email: o.email, phone: o.phone });
+      return `${before} geändert`;
+    }
+    case 'update_item': {
+      const i = findItem(doc, o.item);
+      const before = i.name;
+      const own = doc.devices.filter((d) => d.itemId === i.id);
+      if (o.name && own.length === 1 && own[0]!.name === i.name) own[0]!.name = o.name;
+      assign(i, { name: o.name, x: o.x, y: o.y, rot: o.rotation });
+      if (o.units) {
+        if (!i.rack) return fail(`„${i.name}“ ist kein Schrank.`);
+        i.rack.units = o.units;
+      }
+      return `${before} geändert`;
+    }
+    case 'update_room': {
+      const r = findRoom(doc, o.room);
+      const before = r.name;
+      assign(r, { name: o.name, x: o.x, y: o.y, w: o.w, h: o.h });
+      return `Raum ${before} geändert`;
+    }
+    case 'set_vlan': {
+      const id = findPort(doc, o.port);
+      if (o.vlan === null) delete doc.vlans[id];
+      else doc.vlans[id] = o.vlan;
+      return `VLAN an ${o.port.device} ${o.vlan === null ? 'entfernt' : `auf ${o.vlan} gesetzt`}`;
+    }
+    case 'add_maintenance': {
+      const target = findTarget(doc, o.target);
+      doc.tasks.push({
+        id: uid('t'), title: o.title, targetId: target.id, due: o.due, everyMonths: o.every_months,
+        steps: (o.steps ?? []).map((text) => ({ text, done: false })),
+      });
+      return `Wartung „${o.title}“ für ${target.name} geplant`;
+    }
+    case 'remove': {
+      const found = { room: findRoom, item: findItem, device: findDevice, person: findPerson }[o.kind](doc, o.target);
+      const before = { devices: doc.devices, cables: doc.cables.length, tasks: doc.tasks.length };
+      remove(doc, o.kind, found.id);
+      // Wer freigibt, soll sehen, was alles mitgeht
+      const left = new Set(doc.devices.map((d) => d.id));
+      const also = [
+        ...before.devices.filter((d) => !left.has(d.id) && d.id !== found.id).map((d) => d.name),
+        counted(before.cables - doc.cables.length, 'Kabel', 'Kabel'),
+        counted(before.tasks - doc.tasks.length, 'Wartung', 'Wartungen'),
+      ].filter(Boolean);
+      return `${found.name} entfernt${also.length ? `, samt ${also.join(', ')}` : ''}`;
+    }
+  }
+}
+
+function seat(doc: Doc, personId: string, desk: Item) {
+  if (desk.kind !== 'desk') fail(`„${desk.name}“ ist kein Schreibtisch.`);
+  const other = desk.personId && desk.personId !== personId && doc.people.find((p) => p.id === desk.personId);
+  if (other) fail(`An „${desk.name}“ sitzt schon ${other.name}.`);
+  doc.items.forEach((i) => i.personId === personId && delete i.personId);
+  desk.personId = personId;
+}
+
+/** Führt alle Anweisungen aus. Scheitert eine, gilt keine, und der Fehler nennt ihre Nummer. */
+export function runAll(doc: Doc, operations: Operation[]): { doc: Doc; done: string[] } {
+  const next = structuredClone(doc);
+  const done = operations.map((o, i) => {
+    try {
+      return run(next, o);
+    } catch (e) {
+      if (e instanceof OperationError) throw new OperationError(`Anweisung ${i + 1} (${o.op}): ${e.message}`);
+      throw e;
+    }
+  });
+  return { doc: next, done };
+}
+
+export interface MaintenanceNote {
+  /** Titel oder ID einer geplanten Wartung */
+  task?: string;
+  /** Gerät oder Schrank, wenn keine Wartung geplant war */
+  target?: string;
+  note: string;
+  stepsDone?: string[];
+  date?: string;
+}
+
+/** Trägt eine erledigte Wartung ein. */
+export function logMaintenance(doc: Doc, entry: MaintenanceNote, by: string): string {
+  const on = entry.date ?? today();
+  if (on > today()) return fail('Das Datum liegt in der Zukunft.');
+  if (entry.task) {
+    const task = pick(doc.tasks, entry.task, 'Wartung', (t) => t.title, (t) => findTarget(doc, t.targetId).name);
+    const open = task.steps.filter((s) => !s.done && !entry.stepsDone?.some((d) => same(d, s.text)));
+    if (open.length) return fail(`Noch offen: ${open.map((s) => s.text).join(', ')}. Nenne in steps_done nur Schritte, die wirklich erledigt sind.`);
+    const { title, targetId } = task;
+    completeTask(doc, task.id, by, entry.note, on);
+    return `Wartung „${title}“ an ${findTarget(doc, targetId).name} abgeschlossen`;
+  }
+  if (!entry.target) return fail('Gib eine geplante Wartung oder ein Gerät an.');
+  const target = findTarget(doc, entry.target);
+  (doc.history[target.id] ??= []).unshift({ id: uid('h'), date: on, text: entry.note, by });
+  return `Eintrag bei ${target.name} gemacht`;
+}
+
+/** Wie `deviceLabel`, dazu der Standort */
+export const deviceWhere = (doc: Doc, d: Device) => {
+  const item = itemOf(doc, d);
+  return [deviceLabel(doc, d), item?.name !== d.name && item?.name, d.unit && `HE ${d.unit}`, item && roomOf(doc, item)?.name].filter(Boolean).join(', ');
+};

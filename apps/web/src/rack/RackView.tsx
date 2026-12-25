@@ -2,10 +2,11 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '@infradesk/model';
 import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '@infradesk/model';
-import { addDevice, connect, connectProblem, firstFree, removeSelection, useStore } from '../model/store';
+import { connectProblem, firstFree } from '@infradesk/model';
+import { addDevice, connect, removeSelection, useStore } from '../model/store';
 import type { Cable, Device, Doc, Item, PortDef } from '@infradesk/model';
 import { insetsFor, ZoomBar } from '../plan/PlanView';
-import { Button } from '../ui/kit';
+import { Button, MARK } from '../ui/kit';
 import { drag, usePanZoom } from '../ui/usePanZoom';
 import { Chassis, FaceDefs, Port, type PortState } from './Faceplate';
 
@@ -122,6 +123,7 @@ export function RackView() {
   const traced = useStore((s) => s.traced);
   const outageId = useStore((s) => s.outageId);
   const cableColor = useStore((s) => s.cableColor);
+  const preview = useStore((s) => s.preview);
   const { set, select, traceFrom, update, endGesture, say } = useStore.getState();
   const [vlanView, setVlanView] = useState(false);
   const [moving, setMoving] = useState<Moving>();
@@ -406,6 +408,25 @@ export function RackView() {
                 );
               })}
           </g>
+
+          {preview && (
+            <g data-preview pointerEvents="none" fill="none" strokeWidth="4">
+              {inside.filter((d) => preview.marks.has(d.id)).map((d) => (
+                <rect key={d.id} data-mark={preview.marks.get(d.id)} x="-3" y={topOf(units, d.unit!, deviceType(d.typeId).units) - 3} width={RACK_W + 6} height={deviceType(d.typeId).units * UNIT + 6} rx="4" stroke={MARK[preview.marks.get(d.id)!]} />
+              ))}
+              {drawn.filter((c) => preview.marks.has(c.cable.id)).map((c) => (
+                <path key={c.cable.id} d={c.d} stroke={MARK[preview.marks.get(c.cable.id)!]} strokeWidth="9" strokeOpacity=".5" />
+              ))}
+              {preview.before.devices.filter((d) => d.itemId === rack.id && d.unit !== undefined && !doc.devices.some((x) => x.id === d.id)).map((d) => (
+                <g key={d.id} data-mark="gone" transform={`translate(0 ${topOf(units, d.unit!, deviceType(d.typeId).units)})`}>
+                  <g opacity=".35">
+                    <Chassis typeId={d.typeId} name={d.name} side="front" />
+                  </g>
+                  <rect x="-3" y="-3" width={RACK_W + 6} height={deviceType(d.typeId).units * UNIT + 6} rx="4" stroke={MARK.gone} strokeDasharray="10 6" />
+                </g>
+              ))}
+            </g>
+          )}
 
           {moving?.unit !== undefined && (
             <g transform={`translate(0 ${topOf(units, moving.unit, deviceType(moving.typeId).units)})`} pointerEvents="none">

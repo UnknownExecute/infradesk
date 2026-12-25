@@ -113,7 +113,7 @@ describe('Änderungen', () => {
     const id = await create('Eta', 'empty');
     const { doc, revs } = await plan(id);
     await change(id, { kind: 'settings', id: 'main', base: revs['settings/main']!, data: { company: 'Eta GmbH', floor: doc.floor, trunkY: doc.trunkY } });
-    expect((await call('GET', '/state')).body.tenants).toContainEqual({ id, name: 'Eta GmbH' });
+    expect((await call('GET', '/state')).body.tenants).toContainEqual({ id, name: 'Eta GmbH', ai: 'off' });
   });
 });
 

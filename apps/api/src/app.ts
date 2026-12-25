@@ -6,6 +6,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import { ApiController } from './api.controller';
 import { Db } from './db';
+import { mcpHandler } from './mcp';
 import { PlansService } from './plans.service';
 
 @Module({})
@@ -32,6 +33,7 @@ export async function createApp(db: Db, webDir?: string) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: ['error', 'warn'], bodyParser: false });
   app.use(localOnly);
   app.useBodyParser('json', { limit: '20mb' });
+  app.use('/mcp', mcpHandler(app.get(PlansService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;
 }

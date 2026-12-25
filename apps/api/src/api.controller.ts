@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { KINDS } from '@infradesk/model';
 import { z } from 'zod';
@@ -6,6 +7,8 @@ import { PlansService } from './plans.service';
 const title = z.string().trim().min(1).max(200);
 const Me = z.object({ name: title });
 const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) });
+const Ai = z.object({ ai: z.enum(['off', 'propose', 'log']) });
+const Accept = z.object({ rev: z.number().int() });
 const Changes = z.object({
   changes: z
     .array(
@@ -67,6 +70,34 @@ export class ApiController {
   @Get('tenants/:id/log')
   log(@Param('id', ParseUUIDPipe) id: string, @Query('before') before?: string) {
     return this.plans.log(id, before === undefined ? undefined : parse(z.coerce.number().int().min(0).max(2 ** 31 - 1), before));
+  }
+
+  /** Was der Benutzer braucht, um sein KI-Programm zu verbinden */
+  @Get('ai-setup')
+  aiSetup() {
+    return { script: fileURLToPath(new URL('../mcp-stdio.mjs', import.meta.url)) };
+  }
+
+  @Put('tenants/:id/ai')
+  setAi(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.plans.setAi(id, parse(Ai, body).ai);
+  }
+
+  @Get('tenants/:id/proposals')
+  proposals(@Param('id', ParseUUIDPipe) id: string) {
+    return this.plans.proposals(id);
+  }
+
+  @Post('tenants/:id/proposals/:proposal/accept')
+  @HttpCode(200)
+  async accept(@Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string, @Body() body: unknown) {
+    return this.plans.accept(await this.user(), id, proposal, parse(Accept, body).rev);
+  }
+
+  @Post('tenants/:id/proposals/:proposal/reject')
+  @HttpCode(200)
+  async reject(@Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string) {
+    return this.plans.close(id, proposal, 'rejected', (await this.user()).name);
   }
 
   private async user() {
