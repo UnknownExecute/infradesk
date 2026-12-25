@@ -8,3 +8,4 @@ export * from './placement';
 export * from './commands';
 export * from './operations';
 export * from './diff';
+export * from './services';

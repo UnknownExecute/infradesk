@@ -5,8 +5,8 @@ import {
   type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
 } from '@infradesk/model';
 
-export type View = 'plan' | 'rack' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
-export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person';
+export type View = 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
+export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service';
 export interface Selection {
   type: SelType;
   id: string;
@@ -18,7 +18,7 @@ export function parseDoc(raw: string): Doc | undefined {
   try {
     const d = JSON.parse(raw) as Doc;
     if (d.version !== 1) return undefined;
-    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {} });
+    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [] });
     const doc = fromEntities(entities.map((e) => ({ ...e, data: parseEntity(e.kind, e.id, e.data) })));
     return docProblems(doc).length ? undefined : doc;
   } catch {
@@ -55,6 +55,7 @@ interface State {
   cableColor: string;
   searchOpen: boolean;
   taskId?: string;
+  serviceId?: string;
   preview?: Preview;
   toast?: { text: string; key: number };
 
@@ -136,7 +137,7 @@ export const useStore = create<State>()((set, get) => ({
         ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
         : {
             doc, tag: undefined, view: 'plan', rackId: undefined, selection: undefined, traced: undefined,
-            outageId: undefined, connectFrom: undefined, taskId: undefined, editing: doc.rooms.length === 0,
+            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, editing: doc.rooms.length === 0,
           }),
       past: [],
       future: [],
@@ -155,7 +156,7 @@ export const useStore = create<State>()((set, get) => ({
 
 const exists = (doc: Doc, sel?: Selection) => {
   if (!sel) return false;
-  const list = { item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people };
+  const list = { item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services };
   return sel.type === 'port'
     ? !!resolvePort(doc, sel.id)
     : (list[sel.type] as { id: string }[]).some((x) => x.id === sel.id);
@@ -171,6 +172,7 @@ function clean(s: State, doc: Doc): Partial<State> {
     traced: s.traced && resolvePort(doc, s.traced) ? s.traced : undefined,
     outageId: doc.devices.some((d) => d.id === s.outageId) ? s.outageId : undefined,
     connectFrom: s.connectFrom && resolvePort(doc, s.connectFrom) ? s.connectFrom : undefined,
+    serviceId: doc.services.some((x) => x.id === s.serviceId) ? s.serviceId : undefined,
     ...(rackGone ? { rackId: undefined, view: 'plan' as const } : {}),
   };
 }

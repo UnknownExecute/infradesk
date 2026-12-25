@@ -4,6 +4,7 @@ import { applyChanges, confirm, diff, outdated } from './diff';
 import { stable, toEntities } from './entities';
 import { trace } from './graph';
 import { findPort, logMaintenance, runAll, type Operation } from './operations';
+import { lostServices, serviceTree, support } from './services';
 import { docProblems, parseEntity } from './validate';
 
 const demo = () => demoDoc(new Date('2026-12-25T12:00:00Z'));
@@ -81,4 +82,43 @@ describe('Unterschiede', () => {
 it('nennt beim Entfernen, was mitgeht', () => {
   const [text] = runAll(demoDoc(), [{ op: 'remove', kind: 'item', target: 'Anna Berger' }]).done;
   expect(text).toMatch(/entfernt, samt PC-01.*\d Kabel/);
+});
+
+describe('Dienste', () => {
+  const build: Operation[] = [
+    { op: 'add_service', kind: 'vm', name: 'VM Test', device: 'SRV-01', product: 'debian', version: '12', owner: 'Anna Berger' },
+    { op: 'add_service', kind: 'container', name: 'Wiki', device: 'SRV-01', inside: 'VM Test', depends_on: ['PostgreSQL'] },
+  ];
+  it('laufen in einer VM und verschwinden mit ihr', () => {
+    const { doc } = runAll(demoDoc(), build);
+    expect(docProblems(doc)).toEqual([]);
+    expect(serviceTree(doc, doc.services.find((s) => s.name === 'Wiki')!.deviceId).find((x) => x.service.name === 'Wiki')?.depth).toBe(1);
+    const gone = runAll(doc, [{ op: 'remove', kind: 'service', target: 'VM Test' }]);
+    expect(gone.done[0]).toContain('samt Wiki');
+    expect(gone.doc.services.some((s) => s.name === 'Wiki')).toBe(false);
+  });
+  it('laufen nur in einer VM desselben Geräts', () => {
+    expect(() => runAll(demoDoc(), [{ op: 'add_service', kind: 'service', name: 'X', device: 'SRV-02', inside: 'VM Datenbank' }])).toThrow('läuft nicht auf');
+  });
+  it('fallen mit, wenn ein anderer Dienst fehlt', () => {
+    const doc = demoDoc();
+    const lost = lostServices(doc, new Set([doc.devices.find((d) => d.name === 'SRV-01')!.id]));
+    expect(doc.services.filter((s) => lost.has(s.id)).map((s) => s.name)).toEqual(expect.arrayContaining(['PostgreSQL', 'Warenwirtschaft', 'Nextcloud']));
+    expect(doc.services.filter((s) => lost.has(s.id)).map((s) => s.name)).not.toContain('Dateifreigaben');
+  });
+  it('verlieren Verweise, wenn etwas gelöscht wird', () => {
+    const { doc } = runAll(demoDoc(), [{ op: 'remove', kind: 'device', target: 'SRV-01' }, { op: 'remove', kind: 'person', target: 'Anna Berger' }]);
+    expect(docProblems(doc)).toEqual([]);
+  });
+  it('nehmen keine Adressen an, die Code ausführen', () => {
+    expect(() => parseEntity('service', 's', { id: 's', kind: 'service', name: 'x', deviceId: 'd', url: 'javascript:alert(1)' })).toThrow();
+  });
+  it('kennen das Ende der Sicherheitsupdates', () => {
+    const cycles = [{ cycle: '1', eol: true }, { cycle: '12', eol: '2028-06-30' }, { cycle: '13', eol: '2026-02-01' }, { cycle: '9', eol: false }];
+    expect(support('12.5', cycles, '2025-12-25')).toMatchObject({ state: 'ok', until: '2028-06-30' });
+    expect(support('v13', cycles, '2025-12-25')?.state).toBe('soon');
+    expect(support('1.4', cycles, '2025-12-25')?.state).toBe('ended');
+    expect(support('9', cycles, '2025-12-25')?.state).toBe('ok');
+    expect(support('120', cycles, '2025-12-25')).toBeUndefined();
+  });
 });

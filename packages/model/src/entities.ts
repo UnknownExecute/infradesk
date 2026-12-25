@@ -4,7 +4,7 @@ import type { Doc, HistoryEntry } from './types';
  * Der Plan wird Objekt für Objekt gespeichert. So betrifft eine Änderung nur das, was sich
  * wirklich geändert hat, und jede Änderung lässt sich einzeln protokollieren.
  */
-export const KINDS = ['settings', 'room', 'opening', 'person', 'item', 'device', 'cable', 'task', 'history', 'vlan'] as const;
+export const KINDS = ['settings', 'room', 'opening', 'person', 'item', 'device', 'cable', 'service', 'task', 'history', 'vlan'] as const;
 export type Kind = (typeof KINDS)[number];
 export type Data = Record<string, unknown>;
 
@@ -31,6 +31,7 @@ const LISTS = {
   item: 'items',
   device: 'devices',
   cable: 'cables',
+  service: 'services',
   task: 'tasks',
 } as const satisfies Partial<Record<Kind, keyof Doc>>;
 
@@ -51,7 +52,7 @@ export function toEntities(doc: Doc): Entity[] {
 export function fromEntities(entities: Iterable<Entity>): Doc {
   const doc: Doc = {
     version: 1, company: '', floor: '', trunkY: 0,
-    rooms: [], openings: [], items: [], people: [], devices: [], cables: [], tasks: [],
+    rooms: [], openings: [], items: [], people: [], devices: [], cables: [], services: [], tasks: [],
     history: {}, vlans: {},
   };
   for (const { kind, id, data } of entities) {

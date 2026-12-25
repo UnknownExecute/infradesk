@@ -1,4 +1,4 @@
-import { AlertTriangle, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { AlertTriangle, AppWindow, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { parseDoc, startEmpty, useStore, type Layer, type View } from './model/store';
 import { NameDialog, SyncStatus, TenantMenu } from './panels/tenants';
@@ -11,11 +11,13 @@ import { RackView } from './rack/RackView';
 import { Button, daysUntil, IconButton, Segmented } from './ui/kit';
 import type { Theme } from './ui/useTheme';
 import { LogView } from './views/LogView';
+import { ServiceDialog, ServicesView } from './views/services';
 import { CablesView, DevicesView, download, MaintenanceView, PeopleView } from './views/tables';
 
 const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
   { id: 'plan', label: 'Raumplan', icon: MapIcon },
   { id: 'rack', label: 'Schränke', icon: Server },
+  { id: 'services', label: 'Dienste', icon: AppWindow },
   { id: 'cables', label: 'Verkabelung', icon: Cable },
   { id: 'devices', label: 'Geräte', icon: Monitor },
   { id: 'people', label: 'Personen', icon: Users },
@@ -159,6 +161,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
   const connectFrom = useStore((s) => s.connectFrom);
   const searchOpen = useStore((s) => s.searchOpen);
   const taskId = useStore((s) => s.taskId);
+  const serviceId = useStore((s) => s.serviceId);
   const toast = useStore((s) => s.toast);
   const outageId = useStore((s) => s.outageId);
   const { set, undo, redo } = useStore.getState();
@@ -201,6 +204,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
     <div className="relative h-full overflow-hidden">
       {view === 'plan' && <PlanView fromRack={cameFrom.current} />}
       {view === 'rack' && <RackView />}
+      {view === 'services' && <ServicesView />}
       {view === 'cables' && <CablesView />}
       {view === 'devices' && <DevicesView />}
       {view === 'people' && <PeopleView />}
@@ -227,7 +231,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
               className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
             >
               <n.icon size={17} />
-              <span className="max-[899px]:sr-only">{n.label}</span>
+              <span className="max-[1199px]:sr-only">{n.label}</span>
               {n.id === 'maintenance' && overdue > 0 && (
                 <span className="grid size-5 place-items-center rounded-full bg-[#c21d2e] text-[13px] font-semibold text-white" title={`${overdue} überfällig`}>
                   {overdue}
@@ -240,8 +244,8 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
         <ProposalsButton />
         <button type="button" onClick={() => set({ searchOpen: true })} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-sunk px-3 text-sm text-soft hover:text-ink" aria-label="Suchen">
           <Search size={16} />
-          <span className="max-[1399px]:hidden">Suchen</span>
-          <kbd className="font-sans text-[13px] max-[1399px]:hidden">Strg K</kbd>
+          <span className="max-[1699px]:hidden">Suchen</span>
+          <kbd className="font-sans text-[13px] max-[1699px]:hidden">Strg K</kbd>
         </button>
         <IconButton label="Rückgängig (Strg Z)" disabled={!canUndo} onClick={undo}>
           <Undo2 size={18} />
@@ -276,6 +280,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
 
       {connectFrom && <ConnectDialog key={connectFrom} from={connectFrom} />}
       {searchOpen && <SearchDialog />}
+      {serviceId && <ServiceDialog key={serviceId} id={serviceId} />}
       {taskId && <TaskDialog key={taskId} id={taskId} />}
       {toast && (
         <div role="status" className="rise fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-panel shadow-xl">

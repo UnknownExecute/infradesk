@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { demoDoc, toEntities, type Change, type Doc } from '@infradesk/model';
@@ -32,6 +33,26 @@ async function call<T = any>(method: string, path: string, body?: unknown, heade
 const create = async (name: string, template = 'demo') => (await call('POST', '/tenants', { name, template })).body.id as string;
 const plan = async (id: string) => (await call<{ doc: Doc; seq: number; revs: Record<string, number> }>('GET', `/tenants/${id}/plan`)).body;
 const change = (id: string, ...changes: Change[]) => call('POST', `/tenants/${id}/changes`, { changes });
+
+describe('Sicherheitsupdates', () => {
+  it('merkt sich die Antwort und nennt nach außen nur das Produkt', async () => {
+    const asked: string[] = [];
+    const stub = createServer((req, res) => {
+      asked.push(req.url!);
+      if (!req.url!.includes('debian')) return void res.writeHead(404).end();
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ result: { releases: [{ name: '12', isEol: false, eolFrom: '2028-06-30', latest: { name: '12.9' } }, { name: '10', isEol: true }] } }));
+    });
+    await new Promise<void>((done) => stub.listen(0, '127.0.0.1', done));
+    process.env.EOL_URL = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+    const want = { debian: [{ cycle: '12', eol: '2028-06-30', latest: '12.9' }, { cycle: '10', eol: true }] };
+    expect((await call('GET', '/support?products=debian,gibtsnicht')).body).toEqual(want);
+    stub.close();
+    expect((await call('GET', '/support?products=debian,gibtsnicht')).body).toEqual(want);
+    expect(asked.sort()).toEqual(['/debian/', '/gibtsnicht/']);
+    expect((await call('GET', '/support?products=../x')).status).toBe(400);
+  });
+});
 
 describe('Einrichtung', () => {
   it('verlangt zuerst einen Namen', async () => {

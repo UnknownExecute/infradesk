@@ -1,6 +1,6 @@
 import { Check, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { CATEGORY_LABEL, deviceType } from '@infradesk/model';
+import { CATEGORY_LABEL, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
 import { connectProblem } from '@infradesk/model';
 import { connect, finishTask, showDevice, useStore } from '../model/store';
@@ -12,13 +12,14 @@ const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacrit
 
 export function targetName(doc: Doc, id: string) {
   const d = doc.devices.find((x) => x.id === id);
-  return d ? deviceLabel(doc, d) : (doc.items.find((i) => i.id === id)?.name ?? 'unbekannt');
+  return d ? deviceLabel(doc, d) : ([...doc.items, ...doc.services].find((i) => i.id === id)?.name ?? 'unbekannt');
 }
 
 /** Öffnet das Objekt, zu dem eine Wartung gehört. */
 export function openTarget(id: string) {
   const { doc } = useStore.getState();
   if (doc.devices.some((d) => d.id === id)) return showDevice(id);
+  if (doc.services.some((s) => s.id === id)) return useStore.setState({ serviceId: id });
   const item = doc.items.find((i) => i.id === id);
   if (item?.rack) useStore.setState({ view: 'rack', rackId: id, selection: undefined, traced: undefined });
   else if (item) useStore.setState({ view: 'plan', selection: { type: 'item', id } });
@@ -109,7 +110,14 @@ export function SearchDialog() {
     const racks = doc.items
       .filter((i) => i.rack)
       .map((i) => ({ id: i.id, title: i.name, info: `Schrank, ${i.rack!.units} HE`, hay: `${i.name} schrank rack`, go: () => useStore.setState({ view: 'rack', rackId: i.id, selection: undefined, traced: undefined }) }));
-    return [...people, ...racks, ...devices];
+    const services = doc.services.map((s) => ({
+      id: s.id,
+      title: s.name,
+      info: [SERVICE_LABEL[s.kind], doc.devices.find((d) => d.id === s.deviceId)?.name, s.ip].filter(Boolean).join(', '),
+      hay: `${s.name} ${SERVICE_LABEL[s.kind]} ${serviceSoftware(s)} ${s.ip ?? ''} ${s.url ?? ''} ${s.note ?? ''}`,
+      go: () => useStore.setState({ view: 'services', serviceId: s.id }),
+    }));
+    return [...people, ...racks, ...devices, ...services];
   }, [doc]);
   const hits = all.filter((x) => norm(query).split(/\s+/).every((w) => norm(x.hay).includes(w))).slice(0, 40);
   const pick = (i: number) => {
@@ -132,7 +140,8 @@ export function SearchDialog() {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setActive((a) => Math.min(hits.length - 1, a + 1)));
             if (e.key === 'ArrowUp') (e.preventDefault(), setActive((a) => Math.max(0, a - 1)));
-            if (e.key === 'Enter') pick(active);
+            // Ohne preventDefault drückt dieselbe Taste den ersten Knopf im Fenster, das sich öffnet
+            if (e.key === 'Enter') (e.preventDefault(), pick(active));
           }}
         />
       </div>

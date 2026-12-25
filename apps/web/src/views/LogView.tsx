@@ -25,17 +25,18 @@ interface Group {
 
 const KIND: Record<Kind, string> = {
   settings: 'Firma', room: 'Raum', opening: 'Tür oder Fenster', person: 'Person', item: 'Objekt', device: 'Gerät',
-  cable: 'Kabel', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN',
+  cable: 'Kabel', service: 'Dienst', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN',
 };
 const FIELD: Record<string, string> = {
   company: 'Firma', floor: 'Etage', name: 'Name', role: 'Funktion', email: 'E-Mail', phone: 'Telefon', personId: 'Person',
   rack: 'Schrankgröße', ip: 'IP-Adresse', serial: 'Seriennummer', note: 'Notiz', bought: 'Kaufdatum', unit: 'Höheneinheit',
   itemId: 'Standort', color: 'Farbe', type: 'Kabeltyp', length: 'Länge', label: 'Beschriftung', title: 'Titel', due: 'Fälligkeit',
+  parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
   everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN',
   x: 'Position', y: 'Position', trunkY: 'Kabeltrasse', w: 'Größe', h: 'Größe', len: 'Größe', rot: 'Drehung', flip: 'Anschlag', dir: 'Ausrichtung',
 };
 /** Nur bei diesen Feldern sagt der Wert selbst etwas aus */
-const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'serial', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan']);
+const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'serial', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan', 'version', 'port', 'url', 'backup', 'product']);
 
 const port = (doc: Doc, id: string) => {
   const p = resolvePort(doc, id);

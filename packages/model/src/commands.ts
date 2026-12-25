@@ -1,5 +1,6 @@
 import { deviceType } from './catalog';
 import { cableAt, freeAt, resolvePort, splitPort } from './graph';
+import { withChildren } from './services';
 import type { Cable, Doc } from './types';
 
 /** Fachliche Änderungen am Plan, gleich für Oberfläche und KI. */
@@ -12,16 +13,27 @@ export const today = () => {
   return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
 };
 
+const dropServices = (doc: Doc, ids: Set<string>) => {
+  doc.services = doc.services.filter((s) => !ids.has(s.id));
+  for (const s of doc.services) {
+    if (!s.dependsOn?.some((id) => ids.has(id))) continue;
+    s.dependsOn = s.dependsOn.filter((id) => !ids.has(id));
+  }
+  doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
+  for (const id of ids) delete doc.history[id];
+};
+
 const dropDevices = (doc: Doc, ids: Set<string>) => {
   const gone = (port: string) => ids.has(splitPort(port)[0]);
   doc.devices = doc.devices.filter((d) => !ids.has(d.id));
   doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
+  dropServices(doc, new Set(doc.services.filter((s) => ids.has(s.deviceId)).map((s) => s.id)));
   doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
   for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
   for (const id of ids) delete doc.history[id];
 };
 
-export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person';
+export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service';
 
 /** Entfernt ein Objekt samt allem, was ohne es nicht bestehen kann. */
 export function remove(doc: Doc, type: Removable, id: string) {
@@ -31,12 +43,14 @@ export function remove(doc: Doc, type: Removable, id: string) {
     doc.tasks = doc.tasks.filter((t) => t.targetId !== id);
     delete doc.history[id];
   } else if (type === 'device') dropDevices(doc, new Set([id]));
+  else if (type === 'service') dropServices(doc, withChildren(doc, id));
   else if (type === 'cable') doc.cables = doc.cables.filter((c) => c.id !== id);
   else if (type === 'room') doc.rooms = doc.rooms.filter((r) => r.id !== id);
   else if (type === 'opening') doc.openings = doc.openings.filter((o) => o.id !== id);
   else {
     doc.people = doc.people.filter((p) => p.id !== id);
     doc.items.forEach((i) => i.personId === id && delete i.personId);
+    doc.services.forEach((s) => s.ownerId === id && delete s.ownerId);
   }
 }
 

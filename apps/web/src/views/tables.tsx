@@ -8,7 +8,7 @@ import { targetName } from '../panels/dialogs';
 import { tracePortOf } from '../plan/geometry';
 import { Button, daysUntil, dueText, dueTone, formatDate, IconButton } from '../ui/kit';
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+export const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 export function Page({ title, info, tools, children }: { title: string; info?: string; tools?: ReactNode; children: ReactNode }) {
   return (
@@ -27,7 +27,7 @@ export function Page({ title, info, tools, children }: { title: string; info?: s
   );
 }
 
-const Filter = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) => (
+export const Filter = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) => (
   <div className="relative">
     <Search size={16} className="absolute top-3 left-3 text-soft" aria-hidden />
     <input className="field w-64 pl-9" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />

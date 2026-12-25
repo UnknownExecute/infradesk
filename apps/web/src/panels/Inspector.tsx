@@ -1,6 +1,8 @@
 import { Cable as CableIcon, Copy, FlipHorizontal2, Plus, RotateCw, Trash2, Unplug, X, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '@infradesk/model';
+import { lostServices } from '@infradesk/model';
+import { addService, isHost, ServiceList } from '../views/services';
 import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '@infradesk/model';
 import { today, uid } from '@infradesk/model';
 import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, useStore } from '../model/store';
@@ -131,7 +133,7 @@ function History({ targetId }: { targetId: string }) {
   );
 }
 
-function Tasks({ targetId }: { targetId: string }) {
+export function Tasks({ targetId }: { targetId: string }) {
   const all = useStore((s) => s.doc.tasks);
   const tasks = all.filter((t) => t.targetId === targetId);
   const add = () => {
@@ -176,7 +178,8 @@ function DevicePanel({ device }: { device: Device }) {
   const lost = outageId === device.id ? [...outage(doc, device.id)] : [];
   const people = new Set(lost.map((id) => personOf(doc, doc.devices.find((d) => d.id === id)!)?.name).filter(Boolean));
   const ports = type.ports.filter((p) => p.side === 'front' || !p.through);
-  const active = ['switch', 'router'].includes(type.category);
+  const active = ['switch', 'router'].includes(type.category) || doc.services.some((s) => s.deviceId === device.id);
+  const down = outageId === device.id ? lostServices(doc, new Set([device.id, ...lost])) : new Set<string>();
   return (
     <Shell
       kicker={`${CATEGORY_LABEL[type.category]}, ${type.vendor === 'Standard' ? '' : `${type.vendor} `}${type.model}`}
@@ -205,6 +208,11 @@ function DevicePanel({ device }: { device: Device }) {
               <li key={id}>{deviceLabel(doc, doc.devices.find((d) => d.id === id)!)}</li>
             ))}
           </ul>
+          {down.size > 0 && (
+            <p className="mt-2">
+              <b>Diese Dienste gehen nicht:</b> {doc.services.filter((s) => down.has(s.id)).map((s) => s.name).join(', ')}
+            </p>
+          )}
           <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan' })}>
             Im Raumplan ansehen
           </button>
@@ -252,6 +260,18 @@ function DevicePanel({ device }: { device: Device }) {
           </div>
         </div>
       </Section>
+      {(isHost(device) || doc.services.some((s) => s.deviceId === device.id)) && (
+        <Section
+          title="Dienste"
+          action={
+            <Button variant="ghost" className="min-h-7 px-2" icon={<Plus size={15} />} onClick={() => addService(device.id)}>
+              Anlegen
+            </Button>
+          }
+        >
+          <ServiceList deviceId={device.id} compact />
+        </Section>
+      )}
       <Tasks targetId={device.id} />
       <History targetId={device.id} />
     </Shell>

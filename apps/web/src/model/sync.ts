@@ -125,8 +125,9 @@ export async function preview(p: Proposal): Promise<boolean> {
   // Dorthin springen, wo etwas zu sehen ist
   const racks = new Set(p.changes.filter((c) => c.kind === 'device').map((c) => (c.data ?? before.devices.find((d) => d.id === c.id))?.itemId));
   const rack = racks.size === 1 ? doc.items.find((i) => i.rack && racks.has(i.id)) : undefined;
+  const only = (kind: string) => p.changes.every((c) => c.kind === kind);
   const drawn = p.changes.some((c) => c.kind === 'room' || c.kind === 'opening' || (c.kind === 'item' && c.id !== rack?.id));
-  useStore.setState(rack && !drawn ? { view: 'rack', rackId: rack.id } : { view: 'plan' });
+  useStore.setState(only('service') ? { view: 'services' } : only('task') ? { view: 'maintenance' } : rack && !drawn ? { view: 'rack', rackId: rack.id } : { view: 'plan' });
   return true;
 }
 

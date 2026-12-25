@@ -3,7 +3,8 @@ import { DEVICE_TYPES, deviceType } from './catalog';
 import { completeTask, connectProblem, firstFree, newCable, nextName, remove, today, uid } from './commands';
 import { cableAt, deviceLabel, freeAt, itemOf, portId, resolvePort, roomOf } from './graph';
 import { placeOpening, placeOutlet, snap } from './placement';
-import type { Device, Doc, Item, ItemKind, PortDef, Room } from './types';
+import { PRODUCTS, SERVICE_KINDS } from './services';
+import type { Device, Doc, Item, ItemKind, PortDef, Room, Service } from './types';
 
 /**
  * Bauanweisungen, mit denen eine KI den Plan verändert. Sie nennt Dinge beim Namen,
@@ -22,6 +23,14 @@ const port = z.object({
 const cm = z.number().describe('Zentimeter');
 const rot = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('JJJJ-MM-TT');
+
+const serviceFields = {
+  product: z.string().optional().describe(`Kennung bei endoflife.date, z. B. ${PRODUCTS.slice(0, 12).map((p) => p.id).join(', ')}`),
+  version: z.string().optional(), ip: z.string().optional(), port: z.number().int().min(1).max(65535).optional(), url: z.string().optional(),
+  owner: ref.optional().describe('Verantwortliche Person'), backup: z.string().optional().describe('Wie und wohin gesichert wird'),
+  depends_on: z.array(ref).optional().describe('Dienste, ohne die dieser nicht geht. Ersetzt die bisherige Liste.'),
+  note: z.string().optional().describe('Keine Passwörter'),
+};
 
 export const Operation = z.discriminatedUnion('op', [
   z.object({ op: z.literal('add_room'), name: z.string(), x: cm, y: cm, w: cm, h: cm, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']).optional() })
@@ -59,10 +68,15 @@ export const Operation = z.discriminatedUnion('op', [
   z.object({ op: z.literal('update_room'), room: ref, name: z.string().optional(), x: cm.optional(), y: cm.optional(), w: cm.optional(), h: cm.optional() }),
   z.object({ op: z.literal('set_vlan'), port, vlan: z.number().int().min(1).max(4094).nullable() }),
   z.object({
-    op: z.literal('add_maintenance'), title: z.string(), target: ref.describe('Gerät oder Schrank'), due: date,
+    op: z.literal('add_service'), kind: z.enum(SERVICE_KINDS).describe('system ist das Betriebssystem des Geräts selbst'), name: z.string(),
+    device: ref.describe('Gerät, auf dem er läuft'), inside: ref.optional().describe('VM oder Container, in dem er läuft'), ...serviceFields,
+  }).describe('Betriebssystem, VM, Container oder Dienst auf einem Gerät'),
+  z.object({ op: z.literal('update_service'), service: ref, name: z.string().optional(), ...serviceFields }),
+  z.object({
+    op: z.literal('add_maintenance'), title: z.string(), target: ref.describe('Gerät, Schrank oder Dienst'), due: date,
     every_months: z.number().int().min(0).max(120).describe('0 für einmalig'), steps: z.array(z.string()).optional(),
   }),
-  z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin'),
+  z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person', 'service']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin'),
 ]);
 export type Operation = z.infer<typeof Operation>;
 
@@ -89,12 +103,15 @@ export function findItem(doc: Doc, r: string): Item {
   const seat = person.length === 1 && doc.items.find((i) => i.personId === person[0]!.id);
   return seat || pick(doc.items, r, 'Möbel oder Schrank', (x) => x.name, (x) => roomOf(doc, x)?.name ?? 'ohne Raum');
 }
-/** Gerät oder Möbel, an dem eine Wartung hängen kann */
-export function findTarget(doc: Doc, r: string): Device | Item {
+export const findService = (doc: Doc, r: string) =>
+  pick(doc.services, r, 'Dienst', (x) => x.name, (x) => `auf ${findDevice(doc, x.deviceId).name}`);
+/** Gerät, Möbel oder Dienst, an dem eine Wartung hängen kann */
+export function findTarget(doc: Doc, r: string): Device | Item | Service {
   try {
     return findDevice(doc, r);
   } catch (e) {
     if (doc.items.some((i) => i.id === r || same(i.name, r))) return findItem(doc, r);
+    if (doc.services.some((s) => s.id === r || same(s.name, r))) return findService(doc, r);
     throw e;
   }
 }
@@ -289,6 +306,20 @@ export function run(doc: Doc, o: Operation): string {
       else doc.vlans[id] = o.vlan;
       return `VLAN an ${o.port.device} ${o.vlan === null ? 'entfernt' : `auf ${o.vlan} gesetzt`}`;
     }
+    case 'add_service': {
+      const device = findDevice(doc, o.device);
+      const parent = o.inside === undefined ? undefined : findService(doc, o.inside);
+      if (parent && parent.deviceId !== device.id) return fail(`„${parent.name}“ läuft nicht auf ${device.name}.`);
+      if (doc.services.some((s) => same(s.name, o.name) && s.deviceId === device.id && s.parentId === parent?.id)) return fail(`„${o.name}“ gibt es auf ${device.name} schon.`);
+      doc.services.push({ id: uid('s'), kind: o.kind, name: o.name, deviceId: device.id, ...(parent && { parentId: parent.id }), ...serviceData(doc, o) });
+      return `${o.name} auf ${device.name}${parent ? ` in ${parent.name}` : ''} angelegt`;
+    }
+    case 'update_service': {
+      const s = findService(doc, o.service);
+      const before = s.name;
+      assign(s, { name: o.name, ...serviceData(doc, o) });
+      return `Dienst ${before} geändert`;
+    }
     case 'add_maintenance': {
       const target = findTarget(doc, o.target);
       doc.tasks.push({
@@ -298,13 +329,13 @@ export function run(doc: Doc, o: Operation): string {
       return `Wartung „${o.title}“ für ${target.name} geplant`;
     }
     case 'remove': {
-      const found = { room: findRoom, item: findItem, device: findDevice, person: findPerson }[o.kind](doc, o.target);
-      const before = { devices: doc.devices, cables: doc.cables.length, tasks: doc.tasks.length };
+      const found = { room: findRoom, item: findItem, device: findDevice, person: findPerson, service: findService }[o.kind](doc, o.target);
+      const before = { devices: doc.devices, services: doc.services, cables: doc.cables.length, tasks: doc.tasks.length };
       remove(doc, o.kind, found.id);
       // Wer freigibt, soll sehen, was alles mitgeht
-      const left = new Set(doc.devices.map((d) => d.id));
+      const left = new Set([...doc.devices, ...doc.services].map((d) => d.id));
       const also = [
-        ...before.devices.filter((d) => !left.has(d.id) && d.id !== found.id).map((d) => d.name),
+        ...[...before.devices, ...before.services].filter((d) => !left.has(d.id) && d.id !== found.id).map((d) => d.name),
         counted(before.cables - doc.cables.length, 'Kabel', 'Kabel'),
         counted(before.tasks - doc.tasks.length, 'Wartung', 'Wartungen'),
       ].filter(Boolean);
@@ -312,6 +343,12 @@ export function run(doc: Doc, o: Operation): string {
     }
   }
 }
+
+type ServiceInput = { [K in keyof typeof serviceFields]?: z.infer<(typeof serviceFields)[K]> };
+const serviceData = (doc: Doc, o: ServiceInput): Partial<Service> => ({
+  product: o.product, version: o.version, ip: o.ip, port: o.port, url: o.url, backup: o.backup, note: o.note,
+  ownerId: o.owner && findPerson(doc, o.owner).id, dependsOn: o.depends_on?.map((r) => findService(doc, r).id),
+});
 
 function seat(doc: Doc, personId: string, desk: Item) {
   if (desk.kind !== 'desk') fail(`„${desk.name}“ ist kein Schreibtisch.`);

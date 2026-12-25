@@ -84,4 +84,12 @@ export const migrations = [
   create policy own on proposals to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
   grant select, insert, update on proposals to infradesk_tenant;
   `,
+  `
+  -- Antworten von endoflife.date, für alle Kunden gleich
+  create table support_cycles (
+    product text primary key,
+    cycles jsonb not null,
+    fetched_at timestamptz not null default now()
+  );
+  `,
 ];

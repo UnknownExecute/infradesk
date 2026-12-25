@@ -1,15 +1,16 @@
 import { HttpException } from '@nestjs/common';
 import {
   CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, findDevice, findPort,
-  findTarget, itemOf, outage, personOf, portId, resolvePort, roomOf, today, trace, type Device, type Doc,
+  findTarget, itemOf, lostServices, outage, personOf, portId, resolvePort, roomOf, serviceSoftware, serviceTree, support, today, trace, type Cycle, type Device, type Doc, type Service,
 } from '@infradesk/model';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { PlansService, Tenant } from './plans.service';
+import type { SupportService } from './support.service';
 
-const INSTRUCTIONS = `InfraDesk dokumentiert die IT von Firmen: Räume, Schreibtische, Personen, Schränke, Geräte, Verkabelung und Wartung.
+const INSTRUCTIONS = `InfraDesk dokumentiert die IT von Firmen: Räume, Schreibtische, Personen, Schränke, Geräte, Verkabelung, Dienste und Wartung.
 Jeder Kunde ist streng getrennt. Beginne mit list_customers und gib "customer" bei jedem weiteren Aufruf an.
 Du änderst den Plan nie direkt. propose_changes legt einen Vorschlag an, den der Benutzer in InfraDesk ansieht und freigibt. Sage das dem Benutzer und behaupte nicht, etwas sei schon geändert.
 Lies den Plan mit get_plan, bevor du etwas vorschlägst, und rate keine Angaben wie IP-Adressen, Seriennummern oder Portbelegungen. Frage nach oder lass sie weg.
@@ -59,7 +60,17 @@ const tasks = (doc: Doc, until?: string) =>
       every_months: t.everyMonths, steps: t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`),
     }));
 
-function createServer(plans: PlansService) {
+const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
+  const name = (id: string) => doc.services.find((x) => x.id === id)?.name;
+  return drop({
+    id: s.id, kind: s.kind, name: s.name, product: s.product, version: s.version, security_updates: s.product && support(s.version, cycles[s.product], today()),
+    inside: s.parentId && name(s.parentId), ip: s.ip, port: s.port, url: s.url, owner: doc.people.find((p) => p.id === s.ownerId)?.name,
+    backup: s.backup, depends_on: s.dependsOn?.map(name), note: s.note,
+  });
+};
+const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
+
+function createServer(plans: PlansService, versions: SupportService) {
   const server = new McpServer({ name: 'infradesk', version: '0.3.0' }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
@@ -99,7 +110,7 @@ function createServer(plans: PlansService) {
 
   tool('get_plan', 'Plan lesen', 'Ganzer Plan eines Kunden: Räume, Möbel, Personen, Schränke und Geräte. Verkabelung und Ports stehen in get_device.', z.object({ customer }), true, async (a) => overview(await doc(a.customer)));
 
-  tool('search', 'Suchen', 'Sucht Geräte und Personen nach Name, IP-Adresse, Seriennummer, Modell oder Notiz', z.object({ customer, query: z.string().min(1) }), true, async (a) => {
+  tool('search', 'Suchen', 'Sucht Geräte, Dienste und Personen nach Name, IP-Adresse, Seriennummer, Modell oder Notiz', z.object({ customer, query: z.string().min(1) }), true, async (a) => {
     const d = await doc(a.customer);
     const words = a.query.toLowerCase().split(/\s+/);
     const hit = (...parts: (string | undefined)[]) => words.every((w) => parts.join(' ').toLowerCase().includes(w));
@@ -108,6 +119,10 @@ function createServer(plans: PlansService) {
         .filter((x) => hit(deviceWhere(d, x), x.ip, x.serial, x.note, deviceType(x.typeId).vendor, deviceType(x.typeId).model, CATEGORY_LABEL[deviceType(x.typeId).category]))
         .slice(0, 50)
         .map((x) => drop({ id: x.id, name: x.name, type: x.typeId, ip: x.ip, where: deviceWhere(d, x) })),
+      services: d.services
+        .filter((s) => hit(s.name, serviceSoftware(s), s.ip, s.url, s.note))
+        .slice(0, 50)
+        .map((s) => drop({ id: s.id, name: s.name, device: d.devices.find((x) => x.id === s.deviceId)?.name, ip: s.ip })),
       people: d.people
         .filter((p) => hit(p.name, p.role, p.email, p.phone))
         .slice(0, 50)
@@ -115,10 +130,11 @@ function createServer(plans: PlansService) {
     };
   });
 
-  tool('get_device', 'Gerät lesen', 'Ein Gerät mit allen Ports, Kabeln, Wartungen und Verlauf', z.object({ customer, device: deviceRef }), true, async (a) => {
+  tool('get_device', 'Gerät lesen', 'Ein Gerät mit allen Ports, Kabeln, Diensten, Wartungen und Verlauf', z.object({ customer, device: deviceRef }), true, async (a) => {
     const d = await doc(a.customer);
     const x = findDevice(d, a.device);
     const type = deviceType(x.typeId);
+    const cycles = await cyclesFor(d.services.filter((s) => s.deviceId === x.id), versions);
     return drop({
       id: x.id, name: x.name, vendor: type.vendor, model: type.model, category: CATEGORY_LABEL[type.category],
       location: itemOf(d, x)?.name, unit: x.unit, room: itemOf(d, x) && roomOf(d, itemOf(d, x)!)?.name, user: personOf(d, x)?.name,
@@ -133,9 +149,16 @@ function createServer(plans: PlansService) {
           ends_at: end && portName(d, end.id),
         });
       }),
+      services: serviceTree(d, x.id).map(({ service }) => serviceInfo(d, service, cycles)),
       maintenance: tasks({ ...d, tasks: d.tasks.filter((t) => t.targetId === x.id) }),
       history: d.history[x.id]?.slice(0, 30).map((h) => `${h.date} ${h.by}: ${h.text}`),
     });
+  });
+
+  tool('list_services', 'Dienste auflisten', 'Betriebssysteme, VMs, Container und Dienste aller Geräte. security_updates.state: ended heißt, es gibt keine Sicherheitsupdates mehr.', z.object({ customer }), true, async (a) => {
+    const d = await doc(a.customer);
+    const cycles = await cyclesFor(d.services, versions);
+    return d.devices.map((x) => ({ device: x.name, services: serviceTree(d, x.id).map(({ service }) => serviceInfo(d, service, cycles)) })).filter((x) => x.services.length);
   });
 
   tool('trace_cable', 'Kabelweg verfolgen', 'Ganzer Weg eines Kabels durch Dosen und Patchfelder', z.object({ customer, device: deviceRef, port: z.string().optional() }), true, async (a) => {
@@ -144,10 +167,13 @@ function createServer(plans: PlansService) {
     return t.cables.length ? t.ports.map((p) => portName(d, p)) : 'An diesem Port steckt kein Kabel.';
   });
 
-  tool('simulate_outage', 'Ausfall durchspielen', 'Welche Geräte und Personen verlieren die Verbindung, wenn dieses Gerät ausfällt? Rechnet nur, schaltet nichts ab.', z.object({ customer, device: deviceRef }), true, async (a) => {
+  tool('simulate_outage', 'Ausfall durchspielen', 'Welche Geräte, Personen und Dienste sind betroffen, wenn dieses Gerät ausfällt? Rechnet nur, schaltet nichts ab.', z.object({ customer, device: deviceRef }), true, async (a) => {
     const d = await doc(a.customer);
-    const lost = [...outage(d, findDevice(d, a.device).id)].map((id) => d.devices.find((x) => x.id === id)!);
-    return { offline_devices: lost.map((x) => x.name), offline_people: [...new Set(lost.map((x) => personOf(d, x)?.name).filter(Boolean))] };
+    const failed = findDevice(d, a.device).id;
+    const ids = outage(d, failed);
+    const lost = [...ids].map((id) => d.devices.find((x) => x.id === id)!);
+    const services = lostServices(d, new Set([failed, ...ids]));
+    return { offline_devices: lost.map((x) => x.name), offline_people: [...new Set(lost.map((x) => personOf(d, x)?.name).filter(Boolean))], services_down: d.services.filter((s) => services.has(s.id)).map((s) => s.name) };
   });
 
   tool('list_maintenance', 'Wartungen auflisten', 'Geplante Wartungen, überfällige zuerst', z.object({ customer, within_months: z.number().int().min(0).max(120).optional().describe('Nur bis so viele Monate ab heute') }), true, async (a) =>
@@ -200,7 +226,7 @@ function createServer(plans: PlansService) {
 }
 
 /** Ohne Sitzungen: Jede Anfrage bekommt ihren eigenen Server, der Stand liegt in der Datenbank. */
-export function mcpHandler(plans: PlansService) {
-  const handle = toNodeHandler(createMcpHandler(() => createServer(plans)));
+export function mcpHandler(plans: PlansService, versions: SupportService) {
+  const handle = toNodeHandler(createMcpHandler(() => createServer(plans, versions)));
   return (req: Request, res: Response) => handle(req, res, req.body);
 }

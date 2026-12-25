@@ -1,5 +1,5 @@
 import { portId } from './graph';
-import type { Cable, Device, Doc, Item, ItemKind, Opening, Person, Room } from './types';
+import type { Cable, Device, Doc, Item, ItemKind, Opening, Person, Room, Service } from './types';
 
 const day = (now: Date, offset: number) => {
   const d = new Date(now);
@@ -231,6 +231,23 @@ export function demoDoc(now = new Date()): Doc {
   wire(p(ups1, 'nic1'), p(sw2, 21), GREY, 'Cat6a', 2);
   wire(p(ups2, 'nic1'), p(sw2, 22), GREY, 'Cat6a', 3);
 
+  const services: Service[] = [];
+  const run = (kind: Service['kind'], name: string, on: Device, extra: Partial<Service> = {}) => {
+    const s: Service = { id: `s-${services.length + 1}`, kind, name, deviceId: on.id, ...extra };
+    services.push(s);
+    return s;
+  };
+  for (const [host, version] of [[s1, '9'], [s2, '8']] as const) run('system', 'Proxmox VE', host, { product: 'proxmox-ve', version, url: `https://${host.ip}:8006`, port: 8006, ip: host.ip });
+  run('system', 'Debian', s3, { product: 'debian', version: '12', ip: s3.ip, port: 22 });
+  const backup = 'Jede Nacht auf BACKUP-01, 30 Tage';
+  const dbVm = run('vm', 'VM Datenbank', s1, { product: 'debian', version: '12', ip: '10.0.40.31', backup });
+  const db = run('service', 'PostgreSQL', s1, { parentId: dbVm.id, product: 'postgresql', version: '13', ip: '10.0.40.31', port: 5432 });
+  const files = run('service', 'Dateifreigaben', nas, { ip: nas.ip, port: 445, backup: 'Jede Nacht auf BACKUP-01, 90 Tage' });
+  const appVm = run('vm', 'VM Anwendungen', s2, { product: 'ubuntu', version: '22.04', ip: '10.0.40.32', backup });
+  run('container', 'Warenwirtschaft', s2, { parentId: appVm.id, ip: '10.0.40.32', port: 443, url: 'https://10.0.40.32', dependsOn: [db.id], ownerId: people[0]!.id });
+  run('container', 'Nextcloud', s2, { parentId: appVm.id, product: 'nextcloud', version: '30', ip: '10.0.40.32', port: 8443, url: 'https://10.0.40.32:8443', dependsOn: [db.id, files.id], ownerId: people[9]!.id });
+  run('service', 'Sicherung', s3, { dependsOn: [files.id], note: 'Prüft jeden Morgen, ob alle Sicherungen gelaufen sind.' });
+
   const steps = (...texts: string[]) => texts.map((text) => ({ text, done: false }));
   return {
     version: 1,
@@ -244,6 +261,7 @@ export function demoDoc(now = new Date()): Doc {
     devices,
     cables,
     vlans,
+    services,
     tasks: [
       {
         id: 't-1',
@@ -309,6 +327,7 @@ export const emptyDoc = (): Doc => ({
   people: [],
   devices: [],
   cables: [],
+  services: [],
   tasks: [],
   history: {},
   vlans: {},

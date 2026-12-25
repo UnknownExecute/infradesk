@@ -3,12 +3,14 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, Pa
 import { KINDS } from '@infradesk/model';
 import { z } from 'zod';
 import { PlansService } from './plans.service';
+import { SupportService } from './support.service';
 
 const title = z.string().trim().min(1).max(200);
 const Me = z.object({ name: title });
 const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) });
 const Ai = z.object({ ai: z.enum(['off', 'propose', 'log']) });
 const Accept = z.object({ rev: z.number().int() });
+const Products = z.string().transform((s) => s.split(',')).pipe(z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/)).max(200));
 const Changes = z.object({
   changes: z
     .array(
@@ -33,7 +35,10 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 
 @Controller('api')
 export class ApiController {
-  constructor(@Inject(PlansService) private readonly plans: PlansService) {}
+  constructor(
+    @Inject(PlansService) private readonly plans: PlansService,
+    @Inject(SupportService) private readonly support: SupportService,
+  ) {}
 
   @Get('state')
   async state() {
@@ -70,6 +75,11 @@ export class ApiController {
   @Get('tenants/:id/log')
   log(@Param('id', ParseUUIDPipe) id: string, @Query('before') before?: string) {
     return this.plans.log(id, before === undefined ? undefined : parse(z.coerce.number().int().min(0).max(2 ** 31 - 1), before));
+  }
+
+  @Get('support')
+  cycles(@Query('products') products: unknown) {
+    return this.support.cycles(parse(Products, products));
   }
 
   /** Was der Benutzer braucht, um sein KI-Programm zu verbinden */

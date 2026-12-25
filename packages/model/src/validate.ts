@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DEVICE_TYPES, deviceType } from './catalog';
 import type { Data, Kind } from './entities';
 import { resolvePort, splitPort } from './graph';
+import { SERVICE_KINDS, withChildren } from './services';
 import type { Doc } from './types';
 
 const id = z.string().min(1).max(120);
@@ -35,6 +36,14 @@ const schemas = {
   cable: z.object({
     id, a: id, b: id, color: z.string().max(40), type: z.enum(['Cat6a', 'Cat7', 'LWL', 'DAC']),
     length: num.optional(), label: name.optional(),
+  }),
+  service: z.object({
+    id, kind: z.enum(SERVICE_KINDS), name, deviceId: id, parentId: id.optional(),
+    product: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/, 'ungültige Produktkennung').optional(), version: name.optional(),
+    ip: name.optional(), port: z.number().int().min(1).max(65535).optional(),
+    // Nur Webadressen, damit ein Klick darauf nichts ausführen kann
+    url: z.string().max(500).regex(/^https?:\/\//i, 'Die Adresse muss mit http:// oder https:// beginnen').optional(),
+    ownerId: id.optional(), backup: name.optional(), dependsOn: z.array(id).max(100).optional(), note: text.optional(),
   }),
   task: z.object({
     id, title: name, targetId: id, due: date, everyMonths: z.number().int().min(0).max(1200),
@@ -99,8 +108,18 @@ export function docProblems(doc: Doc): string[] {
     }
   }
 
+  const services = new Map(doc.services.map((s) => [s.id, s]));
+  for (const s of doc.services) {
+    if (!devices.has(s.deviceId)) out.push(`${s.name}: Das Gerät, auf dem der Dienst läuft, fehlt.`);
+    if (s.ownerId && !people.has(s.ownerId)) out.push(`${s.name}: Die verantwortliche Person gibt es nicht.`);
+    if (s.dependsOn?.some((id) => id === s.id || !services.has(id))) out.push(`${s.name}: Einen Dienst, den er braucht, gibt es nicht.`);
+    if (!s.parentId) continue;
+    if (services.get(s.parentId)?.deviceId !== s.deviceId) out.push(`${s.name}: Der übergeordnete Dienst läuft nicht auf demselben Gerät.`);
+    else if (withChildren(doc, s.id).has(s.parentId)) out.push(`${s.name}: Der Dienst kann nicht in sich selbst laufen.`);
+  }
+
   for (const t of doc.tasks)
-    if (!items.has(t.targetId) && !devices.has(t.targetId)) out.push(`${t.title}: Das Ziel der Wartung gibt es nicht.`);
+    if (!items.has(t.targetId) && !devices.has(t.targetId) && !services.has(t.targetId)) out.push(`${t.title}: Das Ziel der Wartung gibt es nicht.`);
   for (const port of Object.keys(doc.vlans))
     if (!devices.has(splitPort(port)[0])) out.push('Ein VLAN gehört zu einem Gerät, das es nicht gibt.');
   return out;

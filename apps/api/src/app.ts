@@ -8,11 +8,12 @@ import { ApiController } from './api.controller';
 import { Db } from './db';
 import { mcpHandler } from './mcp';
 import { PlansService } from './plans.service';
+import { SupportService } from './support.service';
 
 @Module({})
 class AppModule {
   static with(db: Db): DynamicModule {
-    return { module: AppModule, controllers: [ApiController], providers: [PlansService, { provide: Db, useValue: db }] };
+    return { module: AppModule, controllers: [ApiController], providers: [PlansService, SupportService, { provide: Db, useValue: db }] };
   }
 }
 
@@ -33,7 +34,7 @@ export async function createApp(db: Db, webDir?: string) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: ['error', 'warn'], bodyParser: false });
   app.use(localOnly);
   app.useBodyParser('json', { limit: '20mb' });
-  app.use('/mcp', mcpHandler(app.get(PlansService)));
+  app.use('/mcp', mcpHandler(app.get(PlansService), app.get(SupportService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;
 }

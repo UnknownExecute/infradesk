@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { Db } from '../src/db';
 
+process.env.EOL_URL = 'http://127.0.0.1:9';
 let db: Db;
 let app: INestApplication;
 let origin: string;
@@ -73,6 +74,8 @@ describe('Zugriff der KI', () => {
     expect(device.ports.some((p: { ends_at?: string }) => p.ends_at)).toBe(true);
     expect((await use('trace_cable', { customer: 'MCP Muster', device: 'PC-01' })).length).toBeGreaterThan(3);
     expect((await use('simulate_outage', { customer: 'MCP Muster', device: 'SW-01' })).offline_people).toContain('Anna Berger');
+    expect((await use('simulate_outage', { customer: 'MCP Muster', device: 'SRV-01' })).services_down).toContain('Warenwirtschaft');
+    expect(JSON.stringify(await use('list_services', { customer: 'MCP Muster' }))).toContain('PostgreSQL');
     expect((await use('get_device', { customer: 'MCP Muster', device: 'SW-99' })).error).toContain('gibt es nicht');
   });
 });

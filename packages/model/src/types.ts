@@ -138,11 +138,36 @@ export interface Cable {
 export interface Task {
   id: string;
   title: string;
-  /** Gerät, Schrank oder Möbelstück */
+  /** Gerät, Schrank, Möbelstück oder Dienst */
   targetId: string;
   due: string;
   everyMonths: number;
   steps: { text: string; done: boolean }[];
+}
+
+export type ServiceKind = 'system' | 'vm' | 'container' | 'service';
+
+/** Software auf einem Gerät */
+export interface Service {
+  id: string;
+  kind: ServiceKind;
+  name: string;
+  deviceId: string;
+  /** VM oder Container, in dem der Dienst läuft */
+  parentId?: string;
+  /** Kennung des Produkts für die Prüfung, ob es noch Sicherheitsupdates gibt */
+  product?: string;
+  version?: string;
+  ip?: string;
+  port?: number;
+  url?: string;
+  /** Verantwortliche Person */
+  ownerId?: string;
+  /** Wie und wohin gesichert wird */
+  backup?: string;
+  /** Dienste, ohne die dieser nicht geht */
+  dependsOn?: string[];
+  note?: string;
 }
 
 export interface Doc {
@@ -157,6 +182,7 @@ export interface Doc {
   people: Person[];
   devices: Device[];
   cables: Cable[];
+  services: Service[];
   tasks: Task[];
   history: Record<string, HistoryEntry[]>;
   /** VLAN je Switchport */
