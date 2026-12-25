@@ -1,9 +1,9 @@
 import { Check, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { CATEGORY_LABEL, deviceType } from '../model/catalog';
-import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '../model/graph';
+import { CATEGORY_LABEL, deviceType } from '@infradesk/model';
+import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
 import { connect, connectProblem, finishTask, showDevice, useStore } from '../model/store';
-import type { Doc, Task } from '../model/types';
+import type { Doc, Task } from '@infradesk/model';
 import { tracePortOf } from '../plan/geometry';
 import { Button, Dialog, dueText, Field, IconButton } from '../ui/kit';
 

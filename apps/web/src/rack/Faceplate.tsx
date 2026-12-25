@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import { deviceType, EAR, RACK_W, UNIT } from '../model/catalog';
-import type { DeviceType, PortDef } from '../model/types';
+import { deviceType, EAR, RACK_W, UNIT } from '@infradesk/model';
+import type { DeviceType, PortDef } from '@infradesk/model';
 
 export interface PortState {
   color?: string;

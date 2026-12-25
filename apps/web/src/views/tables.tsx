@@ -1,16 +1,16 @@
 import { Download, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { CATEGORY_LABEL, deviceType } from '../model/catalog';
-import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '../model/graph';
+import { CATEGORY_LABEL, deviceType } from '@infradesk/model';
+import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '@infradesk/model';
 import { addPerson, removeSelection, showDevice, useStore } from '../model/store';
-import type { Cable, Doc, Task } from '../model/types';
+import type { Cable, Doc, Task } from '@infradesk/model';
 import { targetName } from '../panels/dialogs';
 import { tracePortOf } from '../plan/geometry';
 import { Button, daysUntil, dueText, dueTone, formatDate, IconButton } from '../ui/kit';
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
-function Page({ title, info, tools, children }: { title: string; info?: string; tools?: ReactNode; children: ReactNode }) {
+export function Page({ title, info, tools, children }: { title: string; info?: string; tools?: ReactNode; children: ReactNode }) {
   return (
     <main className="absolute inset-0 overflow-y-auto bg-panel pt-14">
       <div className="mx-auto max-w-6xl px-4 pt-7 pb-16 sm:px-8">
@@ -295,7 +295,7 @@ export function MaintenanceView() {
             {log.map((h) => (
               <li key={h.id}>
                 <div className="text-soft">
-                  {formatDate(h.date)}, {targetName(doc, h.target)}
+                  {formatDate(h.date)}, {targetName(doc, h.target)}, {h.by}
                 </div>
                 <div>{h.text}</div>
               </li>

@@ -1,6 +1,6 @@
-import { deviceType } from '../model/catalog';
-import { itemOf, resolvePort, roomOf } from '../model/graph';
-import type { Cable, Doc, Item, Opening, Room } from '../model/types';
+import { deviceType } from '@infradesk/model';
+import { itemOf, resolvePort, roomOf } from '@infradesk/model';
+import type { Cable, Doc, Item, Opening, Room } from '@infradesk/model';
 
 export interface Pt {
   x: number;

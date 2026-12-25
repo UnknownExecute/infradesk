@@ -1,12 +1,8 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { viteSingleFile } from 'vite-plugin-singlefile';
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from 'vite';
 
-// `--mode single` baut eine einzige HTML-Datei, die sich per Doppelklick öffnen lässt.
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), ...(mode === 'single' ? [viteSingleFile()] : [])],
-  server: { port: 5180 },
-  build: { outDir: mode === 'single' ? 'dist-single' : 'dist' },
-  test: { include: ['src/**/*.test.ts'] },
-}));
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: { port: 5180, strictPort: true, proxy: { '/api': 'http://127.0.0.1:5190' } },
+});

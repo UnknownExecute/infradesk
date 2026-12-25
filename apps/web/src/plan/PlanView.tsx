@@ -1,6 +1,6 @@
 import { Minus, Plus, Maximize } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { outage, roomOf, splitPort, trace } from '../model/graph';
+import { outage, roomOf, splitPort, trace } from '@infradesk/model';
 import {
   addItem,
   addOpening,
@@ -9,7 +9,7 @@ import {
   useStore,
   type Selection,
 } from '../model/store';
-import type { Item, Opening, Room } from '../model/types';
+import type { Item, Opening, Room } from '@infradesk/model';
 import { dueTone, IconButton } from '../ui/kit';
 import { drag, usePanZoom, type Box, type Insets } from '../ui/usePanZoom';
 import {

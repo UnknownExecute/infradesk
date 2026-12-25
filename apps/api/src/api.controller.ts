@@ -1,0 +1,77 @@
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { KINDS } from '@infradesk/model';
+import { z } from 'zod';
+import { PlansService } from './plans.service';
+
+const title = z.string().trim().min(1).max(200);
+const Me = z.object({ name: title });
+const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) });
+const Changes = z.object({
+  changes: z
+    .array(
+      z.object({
+        kind: z.enum(KINDS),
+        id: z.string().min(1).max(120),
+        base: z.number().int().min(0),
+        data: z.record(z.string(), z.unknown()).nullable(),
+      }),
+    )
+    .min(1)
+    .max(50_000)
+    .refine((list) => new Set(list.map((c) => `${c.kind}/${c.id}`)).size === list.length, 'Jedes Objekt darf nur einmal vorkommen.'),
+});
+
+function parse<T>(schema: z.ZodType<T>, body: unknown): T {
+  const r = schema.safeParse(body);
+  if (r.success) return r.data;
+  const issue = r.error.issues[0]!;
+  throw new BadRequestException(`Ungültige Anfrage (${issue.path.join('.')}): ${issue.message}`);
+}
+
+@Controller('api')
+export class ApiController {
+  constructor(@Inject(PlansService) private readonly plans: PlansService) {}
+
+  @Get('state')
+  async state() {
+    return { user: (await this.plans.me()) ?? null, tenants: await this.plans.tenants() };
+  }
+
+  @Put('me')
+  saveMe(@Body() body: unknown) {
+    return this.plans.saveMe(parse(Me, body).name);
+  }
+
+  @Post('tenants')
+  async createTenant(@Body() body: unknown) {
+    const { name, template } = parse(NewTenant, body);
+    return this.plans.createTenant(await this.user(), name, template);
+  }
+
+  @Get('tenants/:id/plan')
+  plan(@Param('id', ParseUUIDPipe) id: string) {
+    return this.plans.plan(id);
+  }
+
+  @Get('tenants/:id/version')
+  version(@Param('id', ParseUUIDPipe) id: string) {
+    return this.plans.version(id);
+  }
+
+  @Post('tenants/:id/changes')
+  @HttpCode(200)
+  async change(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.plans.change(await this.user(), 'ui', id, parse(Changes, body).changes);
+  }
+
+  @Get('tenants/:id/log')
+  log(@Param('id', ParseUUIDPipe) id: string, @Query('before') before?: string) {
+    return this.plans.log(id, before === undefined ? undefined : parse(z.coerce.number().int().min(0).max(2 ** 31 - 1), before));
+  }
+
+  private async user() {
+    const user = await this.plans.me();
+    if (!user) throw new BadRequestException('Bitte zuerst deinen Namen eintragen.');
+    return user;
+  }
+}

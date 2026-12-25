@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { FloorKind, Item, Opening, Person, Room } from '../model/types';
+import type { FloorKind, Item, Opening, Person, Room } from '@infradesk/model';
 
 export const WALL = 12;
 

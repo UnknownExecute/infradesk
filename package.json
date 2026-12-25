@@ -3,13 +3,16 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
-    "dev": "pnpm --filter @infradesk/web dev",
+    "start": "pnpm --filter @infradesk/web exec vite build --logLevel warn && pnpm --silent --filter @infradesk/api start",
+    "dev": "pnpm --parallel --filter @infradesk/api --filter @infradesk/web dev",
     "build": "pnpm --filter @infradesk/web build",
-    "build:single": "pnpm --filter @infradesk/web build:single",
-    "typecheck": "pnpm --filter @infradesk/web typecheck",
-    "test": "pnpm --filter @infradesk/web test",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
     "test:e2e": "pnpm --filter @infradesk/web test:e2e"
-  }
+  },
+  "version": "0.2.0"
 }

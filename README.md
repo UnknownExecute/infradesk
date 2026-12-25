@@ -1,42 +1,52 @@
 # InfraDesk
 
-Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung.
+Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung. Für mehrere Kunden, deren Daten in der Datenbank streng getrennt sind.
 
-Stand: **Prototyp**. Es gibt noch keinen Server. Alle Daten liegen im Browser (localStorage) und lassen sich als JSON-Datei sichern und laden. Die Beispielfirma ist erfunden.
+Stand: **Stufe 1**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
 
 ## Starten
 
-Ohne Installation: `InfraDesk.html` per Doppelklick öffnen (entsteht mit `pnpm build:single` unter `apps/web/dist-single/index.html`).
+Voraussetzung ist Node.js ab 22.12. Docker ist nicht nötig.
 
-Für die Entwicklung (Node ab 22.12, pnpm 10):
+- Windows: Doppelklick auf `InfraDesk starten.cmd`
+- Sonst: `pnpm install`, dann `pnpm start`
+
+Die Oberfläche liegt unter http://localhost:5190.
+
+## Daten
+
+Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite). Für eine Sicherung InfraDesk beenden und den Ordner `data` kopieren. Einzelne Kunden lassen sich im Menü als Datei sichern und laden.
+
+| Variable | Bedeutung |
+| --- | --- |
+| `PORT` | Port des Dienstes, sonst 5190 |
+| `INFRADESK_DATA` | anderer Ordner für die Datenbank |
+| `DATABASE_URL` | PostgreSQL-Server (ab 16) statt der eingebetteten Datenbank. Der Benutzer braucht das Recht `CREATEROLE`. |
+
+## Entwickeln
 
 ```
-pnpm install
-pnpm dev          # http://localhost:5180
-```
-
-Die per Doppelklick geöffnete Datei und der Entwicklungsserver haben getrennte Daten.
-
-## Prüfen
-
-```
+pnpm dev          # Oberfläche http://localhost:5180, Dienst auf 5190
 pnpm typecheck
-pnpm test         # Kabelverfolgung, Ausfall, Beispieldaten
-pnpm test:e2e     # Klicktests im Browser; einmalig vorher: pnpm --filter @infradesk/web exec playwright install chromium
+pnpm test         # Modell und Dienst
+pnpm test:e2e     # Klicktests; einmalig vorher: pnpm --filter @infradesk/web exec playwright install chromium
 ```
+
+Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Server mit leerer Datenbank.
 
 ## Aufbau
 
-- `apps/web/src/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung (`graph.ts`), Zustand und Aktionen (`store.ts`)
-- `apps/web/src/plan`: Raumplan und Raumdesigner (Maße in cm)
-- `apps/web/src/rack`: Schrankansicht und gezeichnete Frontblenden (Maße in mm)
-- `apps/web/src/panels`, `views`: Detailfeld, Dialoge, Tabellen
+- `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung und Prüfregeln. Oberfläche und Dienst nutzen denselben Code.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert und protokolliert.
+- `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
-Neues Gerät: Eintrag in `catalog.ts` mit Ports und Positionen, die Frontblende entsteht daraus.
+Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.
+
+Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positionen, die Frontblende entsteht daraus.
 
 ## Geplant
 
-API mit NestJS und PostgreSQL, Anmeldung über Keycloak, Dateien in SeaweedFS, alles in Docker. Danach der Abgleich mit dem Omada Controller.
+KI-Anbindung über MCP, Dienste auf Servern, Wartung nach ISO 27001, Netzwerkscan, Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
 
 ## Tasten
 

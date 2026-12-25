@@ -1,9 +1,9 @@
 import { Cable as CableIcon, Copy, FlipHorizontal2, Plus, RotateCw, Trash2, Unplug, X, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '../model/catalog';
-import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '../model/graph';
+import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '@infradesk/model';
+import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '@infradesk/model';
 import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, today, uid, useStore } from '../model/store';
-import type { Cable, Device, Item, PortDef, Room } from '../model/types';
+import type { Cable, Device, Item, PortDef, Room } from '@infradesk/model';
 import { FLOORS } from '../plan/shapes';
 import { rotateItem } from '../plan/PlanView';
 import { Button, dueText, dueTone, Field, formatDate, IconButton } from '../ui/kit';
@@ -118,7 +118,9 @@ function History({ targetId }: { targetId: string }) {
       <ol className="space-y-2">
         {entries?.map((h) => (
           <li key={h.id} className="text-sm">
-            <span className="text-soft">{formatDate(h.date)}</span>
+            <span className="text-soft">
+              {formatDate(h.date)}, {h.by}
+            </span>
             <div>{h.text}</div>
           </li>
         ))}

@@ -1,5 +1,5 @@
 import { SquareDashedMousePointer } from 'lucide-react';
-import type { Item, Opening } from '../model/types';
+import type { Item, Opening } from '@infradesk/model';
 import { ItemShape, OpeningShape } from './shapes';
 
 export interface Tool {

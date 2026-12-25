@@ -1,18 +1,16 @@
 import { create } from 'zustand';
-import { deviceType } from './catalog';
-import { demoDoc, emptyDoc } from './demo';
-import { cableAt, freeAt, portId, resolvePort, splitPort } from './graph';
-import type { Cable, Device, Doc, HistoryEntry, Item, Opening, Person, Room } from './types';
+import {
+  cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, splitPort, toEntities,
+  type Cable, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
+} from '@infradesk/model';
 
-export type View = 'plan' | 'rack' | 'cables' | 'devices' | 'people' | 'maintenance';
+export type View = 'plan' | 'rack' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
 export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person';
 export interface Selection {
   type: SelType;
   id: string;
 }
 export type Layer = 'cables' | 'names' | 'wifi' | 'service';
-
-const KEY = 'infradesk.doc.v1';
 
 export const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -22,31 +20,22 @@ export const today = () => {
   return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
 };
 
-/** Prüft eine geladene oder importierte Datei so weit, dass die Oberfläche damit arbeiten kann. */
+/** Prüft eine Sicherungsdatei. Liefert nur Pläne, die der Server auch annimmt. */
 export function parseDoc(raw: string): Doc | undefined {
   try {
     const d = JSON.parse(raw) as Doc;
-    const lists = [d.rooms, d.openings, d.items, d.people, d.devices, d.cables, d.tasks];
-    if (d.version !== 1 || !lists.every(Array.isArray)) return undefined;
-    d.devices.forEach((x) => deviceType(x.typeId));
-    if (d.cables.some((c) => !resolvePort(d, c.a) || !resolvePort(d, c.b))) return undefined;
-    return { ...d, history: d.history ?? {}, vlans: d.vlans ?? {} };
+    if (d.version !== 1) return undefined;
+    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {} });
+    const doc = fromEntities(entities.map((e) => ({ ...e, data: parseEntity(e.kind, e.id, e.data) })));
+    return docProblems(doc).length ? undefined : doc;
   } catch {
     return undefined;
   }
 }
 
-function load(): Doc {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return parseDoc(raw) ?? demoDoc();
-  } catch {
-    /* Speicher gesperrt: mit Beispieldaten weiter */
-  }
-  return demoDoc();
-}
-
 interface State {
+  /** Name der Person, die gerade arbeitet */
+  userName: string;
   doc: Doc;
   past: Doc[];
   future: Doc[];
@@ -70,7 +59,10 @@ interface State {
   endGesture: () => void;
   undo: () => void;
   redo: () => void;
+  /** Ersetzt den Plan durch einen anderen. Lässt sich rückgängig machen. */
   replaceDoc: (doc: Doc) => void;
+  /** Zeigt den Stand des Servers. `keepView` bleibt an derselben Stelle im Plan. */
+  loadDoc: (doc: Doc, keepView: boolean) => void;
   set: (patch: Partial<State>) => void;
   select: (selection?: Selection) => void;
   traceFrom: (port?: string) => void;
@@ -79,7 +71,8 @@ interface State {
 }
 
 export const useStore = create<State>()((set, get) => ({
-  doc: load(),
+  userName: '',
+  doc: emptyDoc(),
   past: [],
   future: [],
   view: 'plan',
@@ -119,6 +112,17 @@ export const useStore = create<State>()((set, get) => ({
       traced: undefined,
       outageId: undefined,
     })),
+  loadDoc: (doc, keepView) =>
+    set((s) => ({
+      ...(keepView
+        ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
+        : {
+            doc, tag: undefined, view: 'plan', rackId: undefined, selection: undefined, traced: undefined,
+            outageId: undefined, connectFrom: undefined, taskId: undefined, editing: doc.rooms.length === 0,
+          }),
+      past: [],
+      future: [],
+    })),
   set: (patch) => set(patch),
   select: (selection) => set({ selection }),
   traceFrom: (traced) => set({ traced, outageId: undefined }),
@@ -151,23 +155,6 @@ function clean(s: State, doc: Doc): Partial<State> {
     ...(rackGone ? { rackId: undefined, view: 'plan' as const } : {}),
   };
 }
-
-let timer: ReturnType<typeof setTimeout> | undefined;
-let warned = false;
-useStore.subscribe((s, prev) => {
-  if (s.doc === prev.doc) return;
-  clearTimeout(timer);
-  timer = setTimeout(save, 300);
-});
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(useStore.getState().doc));
-  } catch {
-    if (!warned) useStore.getState().say('Dieser Browser speichert nicht. Bitte als Datei sichern.');
-    warned = true;
-  }
-}
-if (typeof window !== 'undefined') window.addEventListener('pagehide', save);
 
 /* ---------- Fachliche Aktionen ---------- */
 
@@ -296,7 +283,7 @@ export function connect(a: string, b: string): boolean {
 }
 
 export function addHistory(targetId: string, text: string) {
-  const entry: HistoryEntry = { id: uid('h'), date: today(), text, by: 'IT' };
+  const entry: HistoryEntry = { id: uid('h'), date: today(), text, by: st().userName };
   st().update((d) => {
     (d.history[targetId] ??= []).unshift(entry);
   });
@@ -316,7 +303,7 @@ export function finishTask(taskId: string, note: string) {
       id: uid('h'),
       date: today(),
       text: note.trim() ? `${t.title}: ${note.trim()}` : t.title,
-      by: 'IT',
+      by: st().userName,
     });
     if (t.everyMonths > 0) {
       t.due = addMonths(today(), t.everyMonths);
@@ -325,9 +312,8 @@ export function finishTask(taskId: string, note: string) {
   });
 }
 
-export const resetDemo = () => st().replaceDoc(demoDoc());
 export const startEmpty = () => {
-  st().replaceDoc(emptyDoc());
+  st().replaceDoc({ ...emptyDoc(), company: st().doc.company });
   useStore.setState({ editing: true });
 };
 

@@ -1,12 +1,15 @@
-import { AlertTriangle, Cable, Eye, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { AlertTriangle, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { parseDoc, resetDemo, startEmpty, useStore, type Layer, type View } from './model/store';
+import { parseDoc, startEmpty, useStore, type Layer, type View } from './model/store';
+import { NameDialog, SyncStatus, TenantMenu } from './panels/tenants';
 import { ConnectDialog, SearchDialog, TaskDialog } from './panels/dialogs';
 import { Inspector } from './panels/Inspector';
 import { TraceStrip } from './panels/TraceStrip';
 import { PlanView } from './plan/PlanView';
 import { RackView } from './rack/RackView';
 import { Button, daysUntil, IconButton, Segmented } from './ui/kit';
+import type { Theme } from './ui/useTheme';
+import { LogView } from './views/LogView';
 import { CablesView, DevicesView, download, MaintenanceView, PeopleView } from './views/tables';
 
 const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
@@ -16,6 +19,7 @@ const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
   { id: 'devices', label: 'Geräte', icon: Monitor },
   { id: 'people', label: 'Personen', icon: Users },
   { id: 'maintenance', label: 'Wartung', icon: Wrench },
+  { id: 'log', label: 'Protokoll', icon: History },
 ];
 const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
   { id: 'cables', label: 'Kabel', icon: Cable },
@@ -24,37 +28,14 @@ const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
   { id: 'service', label: 'Wartung', icon: Wrench },
 ];
 
-function useTheme() {
-  const [dark, setDark] = useState(() => {
-    try {
-      const saved = localStorage.getItem('infradesk.theme');
-      if (saved) return saved === 'dark';
-    } catch {
-      /* ohne Speicher gilt die Systemeinstellung */
-    }
-    return matchMedia('(prefers-color-scheme: dark)').matches;
-  });
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  }, [dark]);
-  const toggle = () => {
-    setDark(!dark);
-    try {
-      localStorage.setItem('infradesk.theme', dark ? 'light' : 'dark');
-    } catch {
-      /* nicht gespeichert */
-    }
-  };
-  return { dark, toggle };
-}
-
 function Menu() {
   const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<'demo' | 'empty'>();
+  const [confirm, setConfirm] = useState(false);
+  const [rename, setRename] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!open) return setConfirm(undefined);
+    if (!open) return setConfirm(false);
     const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
     window.addEventListener('pointerdown', away, true);
@@ -83,20 +64,22 @@ function Menu() {
           if (!f) return;
           const doc = parseDoc(await f.text());
           if (!doc) return say('Diese Datei ist keine gültige InfraDesk-Sicherung.');
-          useStore.getState().replaceDoc(doc);
+          // Die Sicherung ersetzt den Plan, nicht den Kunden
+          useStore.getState().replaceDoc({ ...doc, company: useStore.getState().doc.company });
           say('Sicherung geladen.');
         }}
       />
+      {rename && <NameDialog onClose={() => setRename(false)} />}
       {open && (
         <div className="float absolute top-11 right-0 z-50 w-64 p-1.5">
           {confirm ? (
             <div className="p-2 text-sm">
               <p className="mb-3">Der aktuelle Plan wird ersetzt. Mit Rückgängig holst du ihn zurück, solange die Seite offen ist.</p>
               <div className="flex gap-2">
-                <Button variant="solid" onClick={run(confirm === 'demo' ? resetDemo : startEmpty)}>
+                <Button variant="solid" onClick={run(startEmpty)}>
                   Ersetzen
                 </Button>
-                <Button onClick={() => setConfirm(undefined)}>Abbrechen</Button>
+                <Button onClick={() => setConfirm(false)}>Abbrechen</Button>
               </div>
             </div>
           ) : (
@@ -107,11 +90,11 @@ function Menu() {
               <button type="button" className={entry} onClick={run(() => file.current?.click())}>
                 Sicherung laden
               </button>
-              <button type="button" className={entry} onClick={() => setConfirm('empty')}>
+              <button type="button" className={entry} onClick={() => setConfirm(true)}>
                 Leeren Plan beginnen
               </button>
-              <button type="button" className={entry} onClick={() => setConfirm('demo')}>
-                Beispielfirma laden
+              <button type="button" className={entry} onClick={run(() => setRename(true))}>
+                Deinen Namen ändern
               </button>
             </>
           )}
@@ -158,8 +141,7 @@ function PlanControls() {
   );
 }
 
-export function App() {
-  const { dark, toggle } = useTheme();
+export function App({ theme: { dark, toggle } }: { theme: Theme }) {
   const view = useStore((s) => s.view);
   const doc = useStore((s) => s.doc);
   const canUndo = useStore((s) => s.past.length > 0);
@@ -215,21 +197,17 @@ export function App() {
       {view === 'devices' && <DevicesView />}
       {view === 'people' && <PeopleView />}
       {view === 'maintenance' && <MaintenanceView />}
+      {view === 'log' && <LogView />}
 
       <header className="absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-panel px-3 print:hidden">
-        <button type="button" onClick={() => set({ view: 'plan' })} className="mr-3 flex items-center gap-2.5 text-left">
+        <button type="button" onClick={() => set({ view: 'plan' })} className="flex shrink-0 items-center" aria-label="Zum Raumplan">
           <svg viewBox="0 0 32 32" className="size-8" aria-hidden>
             <rect width="32" height="32" rx="7" fill="#ff4a1c" />
             <path d="M8 8h16v12h-4v4h-8v-4H8z" fill="#fff" />
             <path d="M12 11v4M16 11v4M20 11v4" stroke="#ff4a1c" strokeWidth="1.8" />
           </svg>
-          <span className="leading-tight max-[1099px]:hidden">
-            <span className="block text-[15px] font-bold">InfraDesk</span>
-            <span className="block text-[13px] text-soft">
-              {doc.company}, {doc.floor}
-            </span>
-          </span>
         </button>
+        <TenantMenu />
         <nav aria-label="Bereiche" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
           {NAV.map((n) => (
             <button
@@ -250,10 +228,11 @@ export function App() {
             </button>
           ))}
         </nav>
+        <SyncStatus />
         <button type="button" onClick={() => set({ searchOpen: true })} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-sunk px-3 text-sm text-soft hover:text-ink" aria-label="Suchen">
           <Search size={16} />
-          <span className="max-[1099px]:hidden">Suchen</span>
-          <kbd className="font-sans text-[13px] max-[1099px]:hidden">Strg K</kbd>
+          <span className="max-[1399px]:hidden">Suchen</span>
+          <kbd className="font-sans text-[13px] max-[1399px]:hidden">Strg K</kbd>
         </button>
         <IconButton label="Rückgängig (Strg Z)" disabled={!canUndo} onClick={undo}>
           <Undo2 size={18} />

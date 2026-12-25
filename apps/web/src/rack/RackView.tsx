@@ -1,9 +1,9 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '../model/catalog';
-import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '../model/graph';
+import { CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '@infradesk/model';
+import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '@infradesk/model';
 import { addDevice, connect, connectProblem, firstFree, removeSelection, useStore } from '../model/store';
-import type { Cable, Device, Doc, Item, PortDef } from '../model/types';
+import type { Cable, Device, Doc, Item, PortDef } from '@infradesk/model';
 import { insetsFor, ZoomBar } from '../plan/PlanView';
 import { Button } from '../ui/kit';
 import { drag, usePanZoom } from '../ui/usePanZoom';

@@ -1,0 +1,37 @@
+import 'reflect-metadata';
+import { existsSync } from 'node:fs';
+import { type DynamicModule, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
+import { ApiController } from './api.controller';
+import { Db } from './db';
+import { PlansService } from './plans.service';
+
+@Module({})
+class AppModule {
+  static with(db: Db): DynamicModule {
+    return { module: AppModule, controllers: [ApiController], providers: [PlansService, { provide: Db, useValue: db }] };
+  }
+}
+
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+const isLocal = (url: string) => URL.canParse(url) && LOCAL.has(new URL(url).hostname);
+
+/**
+ * Solange es keine Anmeldung gibt, antwortet der Dienst nur diesem Computer. Die Prüfung von Host und
+ * Origin verhindert, dass eine fremde Website im Browser über einen Umweg auf die Daten zugreift.
+ */
+function localOnly(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin;
+  if (isLocal(`http://${req.headers.host}`) && (!origin || isLocal(origin))) return next();
+  res.status(403).json({ message: 'InfraDesk ist nur von diesem Computer aus erreichbar.' });
+}
+
+export async function createApp(db: Db, webDir?: string) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: ['error', 'warn'], bodyParser: false });
+  app.use(localOnly);
+  app.useBodyParser('json', { limit: '20mb' });
+  if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
+  return app;
+}
