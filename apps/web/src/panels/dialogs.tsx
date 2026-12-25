@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { CATEGORY_LABEL, COMPANY, TUNNEL_LABEL, placeName, siteList, tunnelName, WHOLE, fromTemplate, securityTemplate, type Check as Proof, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
 import { connectProblem } from '@infradesk/model';
-import { connect, finishTask, showDevice, showItem, useStore } from '../model/store';
+import { locked, sayLocked, connect, finishTask, showDevice, showItem, useStore } from '../model/store';
 import type { Doc, Task } from '@infradesk/model';
 import { tracePortOf } from '../plan/geometry';
 import { TEMPLATE_OPTIONS } from '../views/security';
@@ -286,7 +286,7 @@ export function TaskDialog({ id }: { id: string }) {
             icon={<Check size={17} />}
             disabled={result === 'issues' && !note.trim()}
             onClick={() => {
-              if (useStore.getState().preview) return say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.');
+              if (locked()) return sayLocked();
               finishTask(id, note, result);
               close();
               say(task.everyMonths ? 'Erledigt und im Verlauf eingetragen. Der nächste Termin steht.' : 'Erledigt und im Verlauf eingetragen.');

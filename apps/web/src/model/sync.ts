@@ -1,6 +1,6 @@
 import { MAIN, applyChanges, confirm, diff, entityKey, outdated, type Confirmed, type Doc } from '@infradesk/model';
 import { create } from 'zustand';
-import { ApiError, api, type Proposal } from '../api';
+import { ApiError, api, type Proposal, type Role } from '../api';
 import { useStore } from './store';
 
 /** Hält den Plan im Browser und den Stand auf dem Server gleich. */
@@ -30,6 +30,7 @@ interface Plan {
   seq: number;
   doc: Doc;
   revs: Record<string, number>;
+  role: Role;
 }
 
 const dirty = () => {
@@ -42,6 +43,7 @@ async function load(tenantId: string, keepView: boolean) {
   confirmed = confirm(plan.doc, plan.revs);
   seq = plan.seq;
   confirmedDoc = plan.doc;
+  useStore.setState({ readOnly: plan.role === 'view' });
   useStore.getState().loadDoc(plan.doc, keepView);
   useSync.setState((s) => ({ tenantId, status: 'saved', proposals: s.tenantId === tenantId ? s.proposals : '' }));
 }
@@ -58,7 +60,9 @@ async function send() {
         seq = res.seq;
         confirmed = new Map([...json].map(([key, text]) => [key, { json: text, rev: res.revs[key] ?? confirmed.get(key)!.rev }]));
       } catch (e) {
-        if (!(e instanceof ApiError) || e.status >= 500) throw e;
+        // Abgelaufene Anmeldung: Die Änderung bleibt offen, bis jemand wieder angemeldet ist
+        if (!(e instanceof ApiError) || e.status >= 500 || e.status === 401) throw e;
+        if (e.status === 404) return restart();
         // Der Server lehnt diese Änderung dauerhaft ab, also gilt wieder sein Stand
         await load(tenantId, true);
         useStore.getState().say(
@@ -72,6 +76,12 @@ async function send() {
     confirmedDoc = doc;
   }
   useSync.setState({ status: 'saved' });
+}
+
+/** Verwirft, was noch nicht gespeichert ist, und beginnt von vorn, etwa wenn der Zugang zum Kunden entzogen wurde. */
+export function restart() {
+  confirmedDoc = undefined;
+  location.reload();
 }
 
 /** Speichert sofort. Liefert false, wenn der Server nicht erreichbar ist. */
@@ -98,19 +108,20 @@ async function refresh() {
   const { tenantId } = useSync.getState();
   if (!tenantId || running || dirty()) return;
   try {
-    const now = await api<{ seq: number; proposals: string }>('GET', `/tenants/${tenantId}/version`);
+    const now = await api<{ seq: number; proposals: string; role: Role }>('GET', `/tenants/${tenantId}/version`);
     if (useSync.getState().tenantId !== tenantId) return;
     if (now.proposals !== useSync.getState().proposals) useSync.setState({ proposals: now.proposals });
     const shown = useStore.getState().preview;
-    if (now.seq !== seq && !running && !dirty()) {
+    if ((now.seq !== seq || (now.role === 'view') !== useStore.getState().readOnly) && !running && !dirty()) {
       await load(tenantId, true);
       if (shown) useStore.getState().say('Der Plan hat sich geändert, die Vorschau ist beendet.');
     } else if (shown && !now.proposals.split(',').includes(`${shown.id}:${shown.rev}`)) {
       useStore.getState().endPreview();
       useStore.getState().say('Der Vorschlag hat sich geändert. Bitte noch einmal ansehen.');
     }
-  } catch {
-    /* beim nächsten Mal */
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404 && !dirty()) restart();
+    /* sonst beim nächsten Mal */
   }
 }
 

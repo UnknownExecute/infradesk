@@ -120,4 +120,48 @@ export const migrations = [
   grant select, insert, update, delete on scan_hosts to infradesk_tenant;
   grant select, insert on scans to infradesk_tenant;
   `,
+  `
+  -- Solange niemand ein Passwort hat, arbeitet jeder an diesem Computer als erster Benutzer
+  alter table users
+    add login text,
+    add password text,
+    add admin boolean not null default false,
+    add disabled boolean not null default false;
+  create unique index users_login on users (lower(login));
+  update users set admin = true;
+
+  create table members (
+    tenant_id uuid not null references tenants,
+    user_id uuid not null references users,
+    role text not null check (role in ('view', 'edit')),
+    primary key (tenant_id, user_id)
+  );
+
+  -- Von Sitzungen, Links und Schlüsseln wird nur der Hash gespeichert
+  create table sessions (
+    hash text primary key,
+    user_id uuid not null references users,
+    created_at timestamptz not null default now(),
+    used_at timestamptz not null default now()
+  );
+  create table invites (
+    hash text primary key,
+    user_id uuid not null unique references users,
+    expires_at timestamptz not null
+  );
+  create table ai_keys (
+    id uuid primary key default gen_random_uuid(),
+    hash text not null unique,
+    user_id uuid not null references users,
+    name text not null,
+    created_at timestamptz not null default now(),
+    used_at timestamptz
+  );
+  create table access_log (
+    id bigserial primary key,
+    at timestamptz not null default now(),
+    actor text not null,
+    text text not null
+  );
+  `,
 ];

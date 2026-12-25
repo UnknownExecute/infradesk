@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { deviceType, tunnelEnd, tunnelName, type Pt, type SiteImpact } from '@infradesk/model';
-import { useStore } from '../model/store';
+import { locked, useStore } from '../model/store';
 import { MARK } from '../ui/kit';
 import { drag, usePanZoom } from '../ui/usePanZoom';
 import { ZoomBar } from '../plan/PlanView';
@@ -77,7 +77,7 @@ export function SchemaView({ impact, conflicts }: { impact: SiteImpact; conflict
   const move = (e: React.PointerEvent, n: Node, onClick: () => void) => {
     if (e.button === 2) return;
     e.stopPropagation();
-    if (preview) return startPan(e, onClick);
+    if (locked()) return startPan(e, onClick);
     const start = toWorld(e.clientX, e.clientY);
     const tag = `pos-${e.timeStamp}`;
     let moved = false;
@@ -196,7 +196,7 @@ export function SchemaView({ impact, conflicts }: { impact: SiteImpact; conflict
               const over = pulling?.over === device.id;
               const isSel = selection?.type === 'device' && selection.id === device.id;
               return (
-                <g key={device.id} transform={`translate(${at.x} ${at.y})`} data-end={device.id} data-gateway={device.name} role="button" tabIndex={0} aria-label={`${device.name}, Tunnel ziehen`} style={{ cursor: preview ? 'pointer' : 'crosshair', outline: 'none' }}
+                <g key={device.id} transform={`translate(${at.x} ${at.y})`} data-end={device.id} data-gateway={device.name} role="button" tabIndex={0} aria-label={`${device.name}, Tunnel ziehen`} style={{ cursor: locked() ? 'pointer' : 'crosshair', outline: 'none' }}
                   onPointerDown={(e) => pull(e, device.id, at, () => select({ type: 'device', id: device.id }))}
                   onKeyDown={(e) => e.key === 'Enter' && select({ type: 'device', id: device.id })}
                 >

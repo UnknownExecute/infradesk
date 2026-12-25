@@ -1,5 +1,5 @@
 import { CATEGORY_LABEL, deviceType, freePorts, nextName, uid, type Item } from '@infradesk/model';
-import { connect, useStore } from '../model/store';
+import { locked, connect, useStore } from '../model/store';
 import { Button, Dialog } from '../ui/kit';
 
 export interface Plug {
@@ -20,12 +20,12 @@ export function PlugDialog({ plug: { port, desk }, onClose }: { plug: Plug; onCl
   const doc = useStore((s) => s.doc);
   const waiting = freePorts(doc, desk.id);
   const add = (typeId: string) => {
-    const { update, preview } = useStore.getState();
+    const { update } = useStore.getState();
     const id = uid('d');
     const tag = `plug-${id}`;
     // Gerät und Kabel sind ein gemeinsamer Rückgängig-Schritt
     update((d) => void d.devices.push({ id, typeId, name: nextName(d, typeId), itemId: desk.id }), tag);
-    if (!preview) plugIn(port, `${id}:lan`, desk, tag);
+    if (!locked()) plugIn(port, `${id}:lan`, desk, tag);
     useStore.getState().endGesture();
     onClose();
   };

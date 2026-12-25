@@ -35,6 +35,22 @@ const create = async (name: string, template = 'demo') => (await call('POST', '/
 const plan = async (id: string) => (await call<{ doc: Doc; seq: number; revs: Record<string, number> }>('GET', `/tenants/${id}/plan`)).body;
 const change = (id: string, ...changes: Change[]) => call('POST', `/tenants/${id}/changes`, { changes });
 
+describe('Einrichtung', () => {
+  it('verlangt zuerst einen Namen', async () => {
+    expect((await call('GET', '/state')).body).toEqual({ login: false, user: null, tenants: [] });
+    expect((await call('POST', '/tenants', { name: 'X', template: 'empty' })).status).toBe(400);
+    expect((await call('PUT', '/me', { name: ' Dominik ' })).body.name).toBe('Dominik');
+  });
+  it('legt Kunden an und liefert den Plan vollständig zurück', async () => {
+    const { doc } = await plan(await create('Alpha'));
+    const expected = demoDoc();
+    expect(doc.company).toBe('Alpha');
+    expect(doc.cables).toEqual(expected.cables);
+    expect(doc.history).toEqual(expected.history);
+    expect(toEntities(doc)).toHaveLength(toEntities(expected).length);
+  });
+});
+
 describe('Sicherheitsupdates', () => {
   it('merkt sich die Antwort und nennt nach außen nur das Produkt', async () => {
     const asked: string[] = [];
@@ -52,22 +68,6 @@ describe('Sicherheitsupdates', () => {
     expect((await call('GET', '/support?products=debian,gibtsnicht')).body).toEqual(want);
     expect(asked.sort()).toEqual(['/debian/', '/gibtsnicht/']);
     expect((await call('GET', '/support?products=../x')).status).toBe(400);
-  });
-});
-
-describe('Einrichtung', () => {
-  it('verlangt zuerst einen Namen', async () => {
-    expect((await call('GET', '/state')).body).toEqual({ user: null, tenants: [] });
-    expect((await call('POST', '/tenants', { name: 'X', template: 'empty' })).status).toBe(400);
-    expect((await call('PUT', '/me', { name: ' Dominik ' })).body.name).toBe('Dominik');
-  });
-  it('legt Kunden an und liefert den Plan vollständig zurück', async () => {
-    const { doc } = await plan(await create('Alpha'));
-    const expected = demoDoc();
-    expect(doc.company).toBe('Alpha');
-    expect(doc.cables).toEqual(expected.cables);
-    expect(doc.history).toEqual(expected.history);
-    expect(toEntities(doc)).toHaveLength(toEntities(expected).length);
   });
 });
 
@@ -135,7 +135,7 @@ describe('Änderungen', () => {
     const id = await create('Eta', 'empty');
     const { doc, revs } = await plan(id);
     await change(id, { kind: 'settings', id: 'main', base: revs['settings/main']!, data: { company: 'Eta GmbH', floor: doc.floor, trunkY: doc.trunkY } });
-    expect((await call('GET', '/state')).body.tenants).toContainEqual({ id, name: 'Eta GmbH', ai: 'off' });
+    expect((await call('GET', '/state')).body.tenants).toContainEqual({ id, name: 'Eta GmbH', ai: 'off', role: 'edit' });
   });
 });
 

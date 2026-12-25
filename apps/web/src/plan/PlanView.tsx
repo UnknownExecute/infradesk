@@ -1,7 +1,7 @@
 import { Minus, Plus, Maximize } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MAIN, editSite, freePorts, outage, siteImpact, sitePlan, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
-import {
+import { locked,
   addItem,
   addOpening,
   addRoom,
@@ -433,7 +433,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         transform={`translate(${item.x} ${item.y})`}
         opacity={dim && !item.rack ? 0.42 : 1}
         className={rackHint ? 'group' : undefined}
-        style={{ cursor: editing ? 'move' : item.kind === 'outlet' && !preview ? 'crosshair' : 'pointer', outline: 'none' }}
+        style={{ cursor: editing ? 'move' : item.kind === 'outlet' && !locked() ? 'crosshair' : 'pointer', outline: 'none' }}
         role="button"
         tabIndex={0}
         aria-label={item.rack ? `${item.name} öffnen` : (who?.name ?? item.name)}
@@ -445,7 +445,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         onPointerDown={(e) => {
           if (drawing) return;
           if (editing) return moveItem(e, item);
-          if (item.kind === 'outlet' && !preview) return pullCable(e, item, () => clickItem(item));
+          if (item.kind === 'outlet' && !locked()) return pullCable(e, item, () => clickItem(item));
           e.stopPropagation();
           startPan(e, () => clickItem(item));
         }}
@@ -664,7 +664,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
             </g>
           )}
 
-          {plugItem && !preview && (
+          {plugItem && !locked() && (
             <g
               data-plug
               transform={`translate(${plugItem.x + (plugItem.rot % 180 ? plugItem.h : plugItem.w) / 2 + 16 / k} ${plugItem.y + (plugItem.rot % 180 ? plugItem.w : plugItem.h) / 2 + 16 / k}) scale(${1 / k})`}

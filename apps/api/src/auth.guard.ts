@@ -1,0 +1,55 @@
+import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Inject, Injectable, NotFoundException, SetMetadata, UnauthorizedException, createParamDecorator } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { Request } from 'express';
+import { AuthService, type Role, type User } from './auth.service';
+
+/** Wer eine Adresse aufrufen darf. 'view' und 'edit' gelten für den Kunden in der Adresse. */
+export type Access = 'public' | 'user' | 'view' | 'edit' | 'admin';
+type Checked = Request & { user?: User; role?: Role };
+
+const NEED = 'need';
+export const Need = (access: Access) => SetMetadata(NEED, access);
+const request = (context: ExecutionContext) => context.switchToHttp().getRequest<Checked>();
+export const Me = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).user);
+export const MyRole = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).role);
+
+export const COOKIE = 'infradesk';
+export const sessionToken = (req: Request) =>
+  req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Prüft jede Anfrage. Eine Adresse ohne @Need ist gesperrt. */
+@Injectable()
+export class AccessGuard implements CanActivate {
+  constructor(
+    @Inject(Reflector) private readonly reflector: Reflector,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
+
+  async canActivate(context: ExecutionContext) {
+    const need = this.reflector.get<Access | undefined>(NEED, context.getHandler());
+    if (!need) throw new ForbiddenException('Diese Adresse ist gesperrt.');
+    const req = request(context);
+    // Die laufende Abfrage eines offenen Fensters hält die Anmeldung nicht am Leben
+    const user = await this.auth.bySession(sessionToken(req), !req.path.endsWith('/version'));
+    req.user = user;
+    if (need === 'public') return true;
+    if (!user) {
+      if (await this.auth.active()) throw new UnauthorizedException('Bitte melde dich an.');
+      throw new BadRequestException('Bitte zuerst deinen Namen eintragen.');
+    }
+    if (need === 'user') return true;
+    if (need === 'admin') {
+      if (!user.admin) throw new ForbiddenException('Das darf nur ein Administrator.');
+      return true;
+    }
+    const id = String(req.params.id);
+    if (!UUID.test(id)) throw new BadRequestException('Diese Kennung ist ungültig.');
+    req.role = await this.auth.role(user, id);
+    // Verrät nicht, ob es den Kunden gibt
+    if (!req.role) throw new NotFoundException('Diesen Kunden gibt es nicht.');
+    if (need === 'edit' && req.role !== 'edit') throw new ForbiddenException('Du darfst diesen Kunden nur ansehen.');
+    return true;
+  }
+}

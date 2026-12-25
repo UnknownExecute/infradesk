@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { stateQuery, type Tenant } from './api';
+import { stateQuery, useSession, type Tenant } from './api';
 import { App } from './App';
 import { useStore } from './model/store';
 import { openTenant, useSync } from './model/sync';
+import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, NoTenants } from './panels/access';
 import { Setup } from './panels/tenants';
 import { Button } from './ui/kit';
 import { useTheme } from './ui/useTheme';
@@ -25,10 +26,14 @@ export function Root() {
   const { data, error, refetch, isFetching } = useQuery({ ...stateQuery, refetchOnWindowFocus: false });
   const tenantId = useSync((s) => s.tenantId);
   const [failed, setFailed] = useState(false);
-  const first = data?.user && !tenantId ? lastTenant(data.tenants)?.id : undefined;
+  const expired = useSession((s) => s.expired);
+  const [invite] = useState(inviteToken);
+  const first = !invite && data?.user && !tenantId ? lastTenant(data.tenants)?.id : undefined;
 
   useEffect(() => {
-    if (data?.user) useStore.setState({ userName: data.user.name });
+    if (!data?.user) return;
+    useStore.setState({ userName: data.user.name, admin: data.user.admin });
+    useSession.setState({ login: data.user.login ?? '' });
   }, [data?.user]);
   useEffect(() => {
     if (first && !failed) openTenant(first).catch(() => setFailed(true));
@@ -42,7 +47,21 @@ export function Root() {
     }
   }, [tenantId]);
 
-  if (tenantId) return <App theme={theme} />;
+  // Ein Link kann auch in ein schon offenes Fenster eingefügt werden
+  useEffect(() => {
+    const changed = () => inviteToken() && location.reload();
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+
+  if (invite) return <InviteScreen token={invite} />;
+  if (tenantId)
+    return (
+      <>
+        <App theme={theme} />
+        {expired && <ExpiredDialog />}
+      </>
+    );
   if ((error && !data) || failed)
     return (
       <main className="grid h-full place-items-center p-6">
@@ -55,6 +74,8 @@ export function Root() {
         </div>
       </main>
     );
+  if (data?.login && !data.user) return <LoginScreen />;
+  if (data?.user && !data.user.admin && !data.tenants.length) return <NoTenants name={data.user.name} />;
   if (data && (!data.user || !data.tenants.length)) return <Setup userName={data.user?.name} />;
   return null;
 }

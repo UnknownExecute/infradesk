@@ -5,7 +5,7 @@ import {
   LINK_STATUS, MAIN, STATUS_LABEL, TUNNEL_LABEL, TUNNEL_TYPES, gatewaysOf, networkConflicts, otherEnd, parseNetwork, siteById, siteImpact, siteList, sitePlan, tunnelEnd, tunnelName,
   tunnelProblem, tunnelsAt, uplinkName, type Device, type LinkStatus, type Site, type Tunnel, type Uplink,
 } from '@infradesk/model';
-import { removeSelection, useStore, type Selection } from '../model/store';
+import { locked, removeSelection, useStore, type Selection } from '../model/store';
 import { LinkButton, Row, Section, Shell } from '../panels/Inspector';
 import { Button, Field, IconButton } from '../ui/kit';
 import { addGateway, addTunnel, addUplink, changeSite, openPlan } from './actions';
@@ -121,7 +121,7 @@ function Place({ site }: { site: Site }) {
     onSuccess: (hit) => {
       if (!hit) return say('Diese Adresse kennt OpenStreetMap nicht. Zieh den Standort von Hand auf die Karte.');
       changeSite(site.id, { address: address.trim(), ...hit });
-      if (!useStore.getState().preview) useStore.getState().showSites('map', site.id);
+      if (!locked()) useStore.getState().showSites('map', site.id);
     },
     onError: () => say('Die Adresssuche ist nicht erreichbar. Dafür braucht InfraDesk Internet.'),
   });

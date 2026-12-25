@@ -1,13 +1,14 @@
 {
   "name": "@infradesk/api",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "reset-password": "tsx src/reset-password.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",

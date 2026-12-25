@@ -6,7 +6,7 @@ import {
   type Device, type Doc, type FoundHost, type HostState, type Match,
 } from '@infradesk/model';
 import { api } from '../api';
-import { showDevice, useStore } from '../model/store';
+import { locked, showDevice, useStore } from '../model/store';
 import { useSync } from '../model/sync';
 import { Button, Dialog, Field } from '../ui/kit';
 import { Table, TD, TR } from './tables';
@@ -64,7 +64,7 @@ function AdoptDialog({ host, onClose }: { host: FoundHost; onClose: () => void }
       update((d) => void d.devices.push(device));
     }
     onClose();
-    if (!useStore.getState().preview) say('Im Plan eingetragen.');
+    if (!locked()) say('Im Plan eingetragen.');
   };
   return (
     <Dialog title={`${host.name ?? host.ip} in den Plan`} onClose={onClose}>
@@ -154,6 +154,8 @@ export function NetworkTab() {
   const start = useMutation({ mutationFn: (network: string) => api('POST', `/tenants/${tenantId}/scan`, { network }), onSettled: reload });
   const stop = useMutation({ mutationFn: () => api('POST', `/tenants/${tenantId}/scan/stop`) });
   const ignore = useMutation({ mutationFn: (h: FoundHost) => api('POST', `/tenants/${tenantId}/scan/ignore`, { key: h.key, ignored: !h.ignored }), onSettled: reload });
+  const admin = useStore((s) => s.admin);
+  const readOnly = useStore((s) => s.readOnly);
   if (!data) return null;
   const { running, last } = data;
   const network = typed ?? last?.network ?? '';
@@ -164,45 +166,49 @@ export function NetworkTab() {
   const hidden = data.hosts.filter((h) => h.ignored).length;
   return (
     <>
-      <form
-        className="mb-6 flex flex-wrap items-end gap-3 rounded-xl bg-sunk p-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          start.mutate(network);
-        }}
-      >
-        <Field label="Netz">
-          <input required list="networks" className="field w-56" placeholder="192.168.1.0/24" value={running?.network ?? network} disabled={!!running} onChange={(e) => setTyped(e.target.value)} />
-        </Field>
-        <datalist id="networks">
-          {data.networks.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-        {running ? (
-          <>
-            <Button disabled={stop.isPending} onClick={() => stop.mutate()}>
-              Beenden
-            </Button>
-            <div className="min-w-48 flex-1 text-sm">
-              <progress className="block h-2 w-full accent-ink" value={running.done} max={running.total} aria-label="Fortschritt" />
-              <span className="text-soft">{running.done < running.total ? `${running.done} von ${running.total} Adressen` : 'Namen und Dienste werden abgefragt'}</span>
-            </div>
-          </>
-        ) : (
-          <>
-            <Button type="submit" variant="solid" icon={<Radar size={16} />} disabled={start.isPending || !network.trim()}>
-              Scannen
-            </Button>
-            <p className="min-w-60 flex-1 text-sm text-soft">Dieser Computer muss in dem Netz stehen oder es über VPN erreichen. Scanne nur Netze, für die du zuständig bist.</p>
-          </>
-        )}
-        {start.error && (
-          <p role="alert" className="w-full text-sm text-bad">
-            {start.error.message}
-          </p>
-        )}
-      </form>
+      {admin ? (
+        <form
+          className="mb-6 flex flex-wrap items-end gap-3 rounded-xl bg-sunk p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            start.mutate(network);
+          }}
+        >
+          <Field label="Netz">
+            <input required list="networks" className="field w-56" placeholder="192.168.1.0/24" value={running?.network ?? network} disabled={!!running} onChange={(e) => setTyped(e.target.value)} />
+          </Field>
+          <datalist id="networks">
+            {data.networks.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+          {running ? (
+            <>
+              <Button disabled={stop.isPending} onClick={() => stop.mutate()}>
+                Beenden
+              </Button>
+              <div className="min-w-48 flex-1 text-sm">
+                <progress className="block h-2 w-full accent-ink" value={running.done} max={running.total} aria-label="Fortschritt" />
+                <span className="text-soft">{running.done < running.total ? `${running.done} von ${running.total} Adressen` : 'Namen und Dienste werden abgefragt'}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <Button type="submit" variant="solid" icon={<Radar size={16} />} disabled={start.isPending || !network.trim()}>
+                Scannen
+              </Button>
+              <p className="min-w-60 flex-1 text-sm text-soft">Dieser Computer muss in dem Netz stehen oder es über VPN erreichen. Scanne nur Netze, für die du zuständig bist.</p>
+            </>
+          )}
+          {start.error && (
+            <p role="alert" className="w-full text-sm text-bad">
+              {start.error.message}
+            </p>
+          )}
+        </form>
+      ) : (
+        <p className="mb-4 text-soft">Einen Scan startet ein Administrator.</p>
+      )}
       {last && (
         <p className="mb-3 text-sm text-soft">
           Zuletzt {when.format(new Date(last.at))}, {last.network}. {last.error}
@@ -232,8 +238,8 @@ export function NetworkTab() {
               </td>
               <td className={`${TD} whitespace-nowrap`}>
                 <div className="flex justify-end gap-1">
-                  {!ignored && <Action match={m} onAdopt={() => setAdopt(m.host)} />}
-                  {(ignored || m.state === 'new') && (
+                  {!ignored && !readOnly && <Action match={m} onAdopt={() => setAdopt(m.host)} />}
+                  {!readOnly && (ignored || m.state === 'new') && (
                     <Button variant="ghost" onClick={() => ignore.mutate(m.host)}>
                       {ignored ? 'Wieder zeigen' : 'Ignorieren'}
                     </Button>

@@ -5,8 +5,9 @@ import {
 } from '@infradesk/model';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import type { AuthService, User } from './auth.service';
 import type { PlansService, Tenant } from './plans.service';
 import type { ScanService } from './scan.service';
 import type { SupportService } from './support.service';
@@ -72,11 +73,11 @@ const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
 };
 const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
 
-function createServer(plans: PlansService, versions: SupportService, scans: ScanService) {
-  const server = new McpServer({ name: 'infradesk', version: '0.6.0' }, { instructions: INSTRUCTIONS });
+function createServer(plans: PlansService, versions: SupportService, scans: ScanService, user: User) {
+  const server = new McpServer({ name: 'infradesk', version: '0.7.0' }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
-  const allowed = async () => (await plans.tenants()).filter((t) => t.ai !== 'off');
+  const allowed = async () => (await plans.tenants(user)).filter((t) => t.ai !== 'off');
   const tenant = async (wanted: string): Promise<Tenant> => {
     const list = await allowed();
     const hits = list.filter((t) => t.id === wanted || t.name.trim().toLowerCase() === wanted.trim().toLowerCase());
@@ -84,6 +85,11 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
     throw new OperationError(
       hits.length ? `Den Kunden „${wanted}“ gibt es mehrfach. Nimm die ID.` : `Kein freigegebener Kunde „${wanted}“. Freigegeben: ${list.map((t) => t.name).join(', ') || 'keiner'}`,
     );
+  };
+  const editable = async (wanted: string) => {
+    const t = await tenant(wanted);
+    if (t.role !== 'edit') throw new OperationError(`${user.name} darf „${t.name}“ nur ansehen, nicht ändern.`);
+    return t;
   };
   const doc = async (wanted: string) => (await plans.plan((await tenant(wanted)).id)).doc;
 
@@ -107,7 +113,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
   tool('list_customers', 'Kunden auflisten', 'Kunden, die für die KI freigegeben sind', z.object({}), true, async () => {
     const list = await allowed();
     if (!list.length) return 'Kein Kunde ist für die KI freigegeben. Der Benutzer schaltet das in InfraDesk frei: Menü oben rechts, „KI-Zugriff“.';
-    return list.map((t) => ({ id: t.id, name: t.name, may_log_maintenance: t.ai === 'log' }));
+    return list.map((t) => ({ id: t.id, name: t.name, may_propose: t.role === 'edit', may_log_maintenance: t.role === 'edit' && t.ai === 'log' }));
   });
 
   tool('get_plan', 'Plan lesen', 'Ganzer Plan eines Kunden: Räume, Möbel, Personen, Schränke und Geräte. Verkabelung und Ports stehen in get_device.', z.object({ customer }), true, async (a) => overview(await doc(a.customer)));
@@ -231,7 +237,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
     }),
     false,
     async (a) => {
-      const p = await plans.propose((await tenant(a.customer)).id, { title: a.title, reason: a.reason, operations: a.operations, extend: a.proposal_id });
+      const p = await plans.propose((await editable(a.customer)).id, { title: a.title, reason: a.reason, operations: a.operations, extend: a.proposal_id });
       return { proposal_id: p.id, status: 'wartet auf Freigabe durch den Benutzer in InfraDesk', steps: p.steps.slice(-a.operations.length) };
     },
   );
@@ -242,7 +248,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
   });
 
   tool('withdraw_proposal', 'Vorschlag zurückziehen', 'Zieht einen offenen Vorschlag zurück', z.object({ customer, proposal_id: z.uuid() }), false, async (a) => {
-    await plans.close((await tenant(a.customer)).id, a.proposal_id, 'withdrawn', 'KI');
+    await plans.close((await editable(a.customer)).id, a.proposal_id, 'withdrawn', 'KI');
     return 'Zurückgezogen.';
   });
 
@@ -256,10 +262,9 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
     }),
     false,
     async (a) => {
-      const t = await tenant(a.customer);
+      const t = await editable(a.customer);
       if (t.ai !== 'log') throw new OperationError('Der Benutzer hat der KI für diesen Kunden nicht erlaubt, Wartungen einzutragen. Das geht in InfraDesk: Menü oben rechts, „KI-Zugriff“.');
-      const user = await plans.me();
-      return plans.logMaintenance(user!, t.id, { task: a.task, target: a.target, note: a.note, stepsDone: a.steps_done, result: a.result, date: a.date });
+      return plans.logMaintenance(user, t.id, { task: a.task, target: a.target, note: a.note, stepsDone: a.steps_done, result: a.result, date: a.date });
     },
   );
 
@@ -267,7 +272,20 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
 }
 
 /** Ohne Sitzungen: Jede Anfrage bekommt ihren eigenen Server, der Stand liegt in der Datenbank. */
-export function mcpHandler(plans: PlansService, versions: SupportService, scans: ScanService) {
-  const handle = toNodeHandler(createMcpHandler(() => createServer(plans, versions, scans)));
-  return (req: Request, res: Response) => handle(req, res, req.body);
+export function mcpHandler(auth: AuthService, plans: PlansService, versions: SupportService, scans: ScanService) {
+  const handle = toNodeHandler(createMcpHandler(({ authInfo }) => createServer(plans, versions, scans, authInfo!.extra!.user as User)));
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+      const user = await auth.byAiKey(token);
+      if (!user) {
+        const message = (await auth.active()) ? 'Der KI-Schlüssel fehlt oder gilt nicht mehr. In InfraDesk unter „KI-Zugriff“ einen neuen anlegen.' : 'Bitte InfraDesk zuerst einrichten.';
+        return void res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } });
+      }
+      Object.assign(req, { auth: { token: '', clientId: user.id, scopes: [], extra: { user } } });
+      await handle(req, res, req.body);
+    } catch (e) {
+      next(e);
+    }
+  };
 }

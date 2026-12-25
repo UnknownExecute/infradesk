@@ -1,10 +1,13 @@
 import { AlertTriangle, AppWindow, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Globe2, Map as MapIcon, Waypoints, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { stateQuery } from './api';
 import { MAIN, siteIdOf, siteList, sitePlan, tunnelName } from '@infradesk/model';
 import { changeSite, openPlan } from './sites/actions';
 import { SitesView } from './sites/SitesView';
-import { parseDoc, startEmpty, useStore, type Layer, type View } from './model/store';
-import { NameDialog, SyncStatus, TenantMenu } from './panels/tenants';
+import { locked, parseDoc, sayLocked, startEmpty, useStore, type Layer, type View } from './model/store';
+import { AccountDialog, EnableLoginDialog, logout, UsersDialog } from './panels/access';
+import { SyncStatus, TenantMenu } from './panels/tenants';
 import { AiDialog, PreviewBar, ProposalsButton } from './panels/ai';
 import { ConnectDialog, SearchDialog, TaskDialog } from './panels/dialogs';
 import { Inspector } from './panels/Inspector';
@@ -39,8 +42,10 @@ const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
 function Menu() {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [rename, setRename] = useState(false);
-  const [ai, setAi] = useState(false);
+  const [dialog, setDialog] = useState<'ai' | 'account' | 'users' | 'enable'>();
+  const login = useQuery({ ...stateQuery, refetchOnWindowFocus: false }).data?.login;
+  const admin = useStore((s) => s.admin);
+  const readOnly = useStore((s) => s.readOnly);
   const box = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -57,6 +62,7 @@ function Menu() {
   const entry = 'block min-h-10 w-full rounded-lg px-3 text-left text-sm hover:bg-sunk';
   const run = (fn: () => void) => () => (setOpen(false), fn());
   const say = useStore.getState().say;
+  const close = () => setDialog(undefined);
   return (
     <div ref={box} className="relative">
       <IconButton label="Weitere Aktionen" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -78,8 +84,10 @@ function Menu() {
           say('Sicherung geladen.');
         }}
       />
-      {ai && <AiDialog onClose={() => setAi(false)} />}
-      {rename && <NameDialog onClose={() => setRename(false)} />}
+      {dialog === 'ai' && <AiDialog onClose={close} />}
+      {dialog === 'account' && <AccountDialog onClose={close} />}
+      {dialog === 'users' && <UsersDialog onClose={close} />}
+      {dialog === 'enable' && <EnableLoginDialog onClose={close} />}
       {open && (
         <div className="float absolute top-11 right-0 z-50 w-64 p-1.5">
           {confirm ? (
@@ -97,18 +105,38 @@ function Menu() {
               <button type="button" className={entry} onClick={run(() => download(`infradesk-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(useStore.getState().preview?.before ?? useStore.getState().doc, null, 2), 'application/json'))}>
                 Als Datei sichern
               </button>
-              <button type="button" className={entry} onClick={run(() => file.current?.click())}>
-                Sicherung laden
-              </button>
-              <button type="button" className={entry} onClick={() => setConfirm(true)}>
-                Leeren Plan beginnen
-              </button>
-              <button type="button" className={entry} onClick={run(() => setAi(true))}>
+              {!readOnly && (
+                <>
+                  <button type="button" className={entry} onClick={run(() => file.current?.click())}>
+                    Sicherung laden
+                  </button>
+                  <button type="button" className={entry} onClick={() => setConfirm(true)}>
+                    Leeren Plan beginnen
+                  </button>
+                </>
+              )}
+              <button type="button" className={entry} onClick={run(() => setDialog('ai'))}>
                 KI-Zugriff
               </button>
-              <button type="button" className={entry} onClick={run(() => setRename(true))}>
-                Deinen Namen ändern
+              <hr className="my-1.5 border-line" />
+              {login && admin && (
+                <button type="button" className={entry} onClick={run(() => setDialog('users'))}>
+                  Benutzer und Rechte
+                </button>
+              )}
+              {login === false && (
+                <button type="button" className={entry} onClick={run(() => setDialog('enable'))}>
+                  Anmeldung einrichten
+                </button>
+              )}
+              <button type="button" className={entry} onClick={run(() => setDialog('account'))}>
+                {login ? 'Dein Konto' : 'Deinen Namen ändern'}
               </button>
+              {login && (
+                <button type="button" className={entry} onClick={run(logout)}>
+                  Abmelden
+                </button>
+              )}
             </>
           )}
         </div>
@@ -124,15 +152,14 @@ function PlanControls() {
   const full = useStore((s) => s.doc);
   const doc = sitePlan(full, siteId);
   const sites = siteList(full);
-  const preview = useStore((s) => s.preview);
-  const { set, update, endGesture, say } = useStore.getState();
+  const { set, update, endGesture } = useStore.getState();
   return (
     <div className={`pointer-events-none absolute top-[68px] z-10 flex flex-wrap items-start gap-2 *:pointer-events-auto max-[799px]:left-3 ${editing ? 'left-[244px]' : 'left-4'}`}>
       <div className="float p-1">
         <Segmented
           label="Modus"
           value={editing ? 'edit' : 'view'}
-          onChange={(v) => (v === 'edit' && preview ? say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.') : set({ editing: v === 'edit', selection: undefined, traced: undefined, outageId: undefined }))}
+          onChange={(v) => (v === 'edit' && locked() ? sayLocked() : set({ editing: v === 'edit', selection: undefined, traced: undefined, outageId: undefined }))}
           options={[
             { id: 'view', label: 'Ansehen', icon: <Eye size={16} /> },
             { id: 'edit', label: 'Einrichten', icon: <PencilRuler size={16} /> },

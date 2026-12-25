@@ -6,6 +6,8 @@ import { createInterface } from 'node:readline';
 
 const url = process.argv[2] ?? 'http://127.0.0.1:5190/mcp';
 const VERSION = 'io.modelcontextprotocol/protocolVersion';
+/** Nötig, sobald die Anmeldung eingerichtet ist */
+const key = process.env.INFRADESK_KEY;
 let version;
 
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -18,7 +20,7 @@ const messages = (type, body) =>
 
 async function forward(line) {
   const message = JSON.parse(line);
-  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(key && { authorization: `Bearer ${key}` }) };
   const own = message.params?._meta?.[VERSION];
   if (own) Object.assign(headers, { 'mcp-method': message.method, ...(message.params.name && { 'mcp-name': encodeURI(message.params.name) }) });
   if (own ?? version) headers['mcp-protocol-version'] = own ?? version;

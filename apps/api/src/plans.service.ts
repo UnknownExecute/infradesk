@@ -4,17 +4,15 @@ import {
   type Change, type Data, type Doc, type Entity, type Kind, type MaintenanceNote, type Operation,
 } from '@infradesk/model';
 import { ZodError } from 'zod';
+import type { Role, User } from './auth.service';
 import { Db, type Query } from './db';
 
-export interface User {
-  id: string;
-  name: string;
-}
 export type AiAccess = 'off' | 'propose' | 'log';
 export interface Tenant {
   id: string;
   name: string;
   ai: AiAccess;
+  role: Role;
 }
 /** Woher eine Änderung kommt: Oberfläche, freigegebener Vorschlag der KI oder direkter Eintrag der KI */
 export type Source = 'ui' | 'ai-approved' | 'ai';
@@ -52,35 +50,27 @@ const LOG_CHANGES_PER_GROUP = 20;
 export class PlansService {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  /** Ohne Anmeldung gibt es lokal genau einen Benutzer. */
-  async me(): Promise<User | undefined> {
-    const [user] = await this.db.system((q) => q<User>('select id, name from users order by created_at limit 1'));
-    return user;
-  }
-
-  async saveMe(name: string): Promise<User> {
-    const user = await this.me();
-    const [saved] = await this.db.system((q) =>
-      user
-        ? q<User>('update users set name = $2 where id = $1 returning id, name', [user.id, name])
-        : q<User>('insert into users (name) values ($1) returning id, name', [name]),
+  /** Die Kunden, die dieser Benutzer sehen darf, mit seinem Recht */
+  tenants(user: User): Promise<Tenant[]> {
+    return this.db.system((q) =>
+      q<Tenant>(
+        `select t.id, t.name, t.ai, case when $2 then 'edit' else m.role end as role
+         from tenants t left join members m on m.tenant_id = t.id and m.user_id = $1
+         where $2 or m.role is not null order by lower(t.name), t.created_at`,
+        [user.id, user.admin],
+      ),
     );
-    return saved!;
-  }
-
-  tenants(): Promise<Tenant[]> {
-    return this.db.system((q) => q<Tenant>('select id, name, ai from tenants order by lower(name), created_at'));
   }
 
   async createTenant(user: User, name: string, template: 'empty' | 'demo'): Promise<Tenant> {
-    const [tenant] = await this.db.system((q) => q<Tenant>('insert into tenants (name) values ($1) returning id, name, ai', [name]));
+    const [tenant] = await this.db.system((q) => q<Tenant>("insert into tenants (name) values ($1) returning id, name, ai, 'edit' as role", [name]));
     const doc: Doc = { ...(template === 'demo' ? demoDoc() : emptyDoc()), company: name };
     await this.change(user, 'ui', tenant!.id, toEntities(doc).map((e) => ({ ...e, base: 0 })));
     return tenant!;
   }
 
   async setAi(tenantId: string, ai: AiAccess): Promise<Tenant> {
-    const [tenant] = await this.db.system((q) => q<Tenant>('update tenants set ai = $2 where id = $1 returning id, name, ai', [tenantId, ai]));
+    const [tenant] = await this.db.system((q) => q<Tenant>("update tenants set ai = $2 where id = $1 returning id, name, ai, 'edit' as role", [tenantId, ai]));
     if (!tenant) throw new NotFoundException('Diesen Kunden gibt es nicht.');
     return tenant;
   }

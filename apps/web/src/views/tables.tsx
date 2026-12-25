@@ -2,7 +2,7 @@ import { Download, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, resolvePort, placeName, trace, type PortRef } from '@infradesk/model';
-import { addPerson, removeSelection, showDevice, showItem, useStore } from '../model/store';
+import { locked, addPerson, removeSelection, showDevice, showItem, useStore } from '../model/store';
 import type { Cable, Doc, Task } from '@infradesk/model';
 import { NetworkTab } from './network';
 import { EvidenceTab, SecurityTab } from './security';
@@ -289,7 +289,7 @@ export function MaintenanceView() {
   const add = () => {
     const id = uid('t');
     useStore.getState().update((d) => void d.tasks.push({ id, title: 'Neue Aufgabe', targetId: COMPANY, due: today(), everyMonths: 0, steps: [] }));
-    if (!useStore.getState().preview) useStore.setState({ taskId: id });
+    if (!locked()) useStore.setState({ taskId: id });
   };
   return (
     <Page

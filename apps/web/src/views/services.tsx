@@ -6,7 +6,7 @@ import {
   type Cycle, type Device, type Doc, type Service, type Support,
 } from '@infradesk/model';
 import { api } from '../api';
-import { removeSelection, showDevice, useStore } from '../model/store';
+import { locked, removeSelection, showDevice, useStore } from '../model/store';
 import { flush, useSync } from '../model/sync';
 import { Tasks } from '../panels/Inspector';
 import { Button, Dialog, Field, formatDate } from '../ui/kit';
@@ -44,7 +44,7 @@ export const addService = (deviceId: string, parentId?: string) => {
   const first = !doc.services.some((s) => s.deviceId === deviceId);
   const s: Service = { id: uid('s'), kind: first ? 'system' : 'service', name: first ? 'Betriebssystem' : 'Neuer Dienst', deviceId, ...(parentId && { parentId }) };
   update((d) => void d.services.push(s));
-  if (!useStore.getState().preview) useStore.setState({ serviceId: s.id });
+  if (!locked()) useStore.setState({ serviceId: s.id });
 };
 
 export function ServiceList({ deviceId, compact, reachable }: { deviceId: string; compact?: boolean; reachable?: Record<string, boolean> }) {
@@ -79,6 +79,7 @@ export function ServiceList({ deviceId, compact, reachable }: { deviceId: string
 }
 
 export function ServicesView() {
+  const admin = useStore((s) => s.admin);
   const doc = useStore((s) => s.doc);
   const [q, setQ] = useState('');
   const supportOf = useSupport();
@@ -103,9 +104,11 @@ export function ServicesView() {
   return (
     <Page title="Dienste" info={info.filter(Boolean).join(', ')} tools={
         <>
-          <Button icon={<Activity size={16} />} disabled={check.isPending} onClick={() => check.mutate()}>
-            {check.isPending ? 'Wird geprüft' : 'Erreichbarkeit prüfen'}
-          </Button>
+          {admin && (
+            <Button icon={<Activity size={16} />} disabled={check.isPending} onClick={() => check.mutate()}>
+              {check.isPending ? 'Wird geprüft' : 'Erreichbarkeit prüfen'}
+            </Button>
+          )}
           <Filter value={q} onChange={setQ} placeholder="Dienst, Server oder IP" />
         </>
       }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { deviceType, gatewaysOf, siteList, sitePlan, tunnelEnd, tunnelName, type Pt, type Site, type SiteImpact } from '@infradesk/model';
-import { useStore } from '../model/store';
+import { locked, useStore } from '../model/store';
 import { bounds } from '../plan/geometry';
 import { ZoomBar } from '../plan/PlanView';
 import { MARK } from '../ui/kit';
@@ -143,7 +143,7 @@ export function MapView({ impact, conflicts }: { impact: SiteImpact; conflicts: 
     if (e.button === 2) return;
     e.stopPropagation();
     const pick = () => select({ type: 'site', id: s.id });
-    if (chosen?.id !== s.id || preview) return startPan(e, pick);
+    if (chosen?.id !== s.id || locked()) return startPan(e, pick);
     const start = toWorld(e.clientX, e.clientY);
     const from = project(s.lat, s.lon);
     const tag = `geo-${e.timeStamp}`;
@@ -176,7 +176,7 @@ export function MapView({ impact, conflicts }: { impact: SiteImpact; conflicts: 
         const el = document.elementFromPoint(ev.clientX, ev.clientY);
         if (!el || !ref.current?.contains(el)) return say('Zieh den Standort auf eine Stelle der Karte.');
         changeSite(site.id, unproject(toWorld(ev.clientX, ev.clientY)));
-        if (!preview) select({ type: 'site', id: site.id });
+        if (!locked()) select({ type: 'site', id: site.id });
       },
     });
   };

@@ -1,4 +1,5 @@
 import type { Change } from '@infradesk/model';
+import { create } from 'zustand';
 
 export class ApiError extends Error {
   constructor(
@@ -9,23 +10,29 @@ export class ApiError extends Error {
   }
 }
 
+/** Die Anmeldung ist abgelaufen, der Plan bleibt aber offen, damit nichts verloren geht. */
+export const useSession = create<{ login: string; expired: boolean }>()(() => ({ login: '', expired: false }));
+
 /** Wirft `ApiError`, wenn der Dienst antwortet, und einen anderen Fehler, wenn er nicht erreichbar ist. */
-export async function api<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as T & { message?: string };
+  if (res.status === 401 && !path.startsWith('/auth/')) useSession.setState({ expired: true });
   if (!res.ok) throw new ApiError(res.status, data.message ?? 'Der Dienst meldet einen Fehler.');
   return data;
 }
 
+export type Role = 'view' | 'edit';
 export type AiAccess = 'off' | 'propose' | 'log';
 export interface Tenant {
   id: string;
   name: string;
   ai: AiAccess;
+  role: Role;
 }
 export interface Proposal {
   id: string;
@@ -37,7 +44,9 @@ export interface Proposal {
   createdAt: string;
 }
 export interface AppState {
-  user: { id: string; name: string } | null;
+  /** Die Anmeldung ist eingerichtet */
+  login: boolean;
+  user: { id: string; name: string; login: string | null; admin: boolean } | null;
   tenants: Tenant[];
 }
 export const stateQuery = { queryKey: ['state'], queryFn: () => api<AppState>('GET', '/state') };

@@ -42,6 +42,10 @@ export interface Preview {
 interface State {
   /** Name der Person, die gerade arbeitet */
   userName: string;
+  /** Darf Kunden, Benutzer und KI-Zugriff verwalten */
+  admin: boolean;
+  /** Darf diesen Kunden nur ansehen */
+  readOnly: boolean;
   doc: Doc;
   past: Doc[];
   future: Doc[];
@@ -87,13 +91,21 @@ interface State {
   say: (text: string) => void;
 }
 
+/** Vorschau oder nur Leserecht: Der Plan ist gerade nicht änderbar. */
+export const locked = () => useStore.getState().readOnly || !!useStore.getState().preview;
+export const sayLocked = () => {
+  const { readOnly, say } = useStore.getState();
+  say(readOnly ? 'Du darfst diesen Kunden nur ansehen.' : 'Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.');
+};
 const blocked = (): Partial<State> => {
-  queueMicrotask(() => useStore.getState().say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.'));
+  queueMicrotask(sayLocked);
   return {};
 };
 
 export const useStore = create<State>()((set, get) => ({
   userName: '',
+  admin: false,
+  readOnly: false,
   doc: emptyDoc(),
   past: [],
   future: [],
@@ -107,7 +119,7 @@ export const useStore = create<State>()((set, get) => ({
 
   update: (fn, tag) =>
     set((s) => {
-      if (s.preview) return blocked();
+      if (s.preview || s.readOnly) return blocked();
       const doc = structuredClone(s.doc);
       fn(doc);
       const joined = tag !== undefined && tag === s.tag;
@@ -128,7 +140,7 @@ export const useStore = create<State>()((set, get) => ({
     }),
   replaceDoc: (doc) =>
     set((s) =>
-      s.preview
+      s.preview || s.readOnly
         ? blocked()
         : {
             doc,
@@ -150,14 +162,14 @@ export const useStore = create<State>()((set, get) => ({
         ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
         : {
             doc, tag: undefined, view: 'plan', siteId: MAIN, rackId: undefined, selection: undefined, traced: undefined,
-            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, editing: doc.rooms.length === 0,
+            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, editing: doc.rooms.length === 0 && !s.readOnly,
           }),
       past: [],
       future: [],
       preview: undefined,
     })),
   set: (patch) => set(patch),
-  select: (selection) => set((s) => ({ selection: s.preview && !exists(s.doc, selection) ? undefined : selection })),
+  select: (selection) => set((s) => ({ selection: (s.preview || s.readOnly) && !exists(s.doc, selection) ? undefined : selection })),
   traceFrom: (traced) => set({ traced, outageId: undefined }),
   openRack: (rackId) => set({ view: 'rack', rackId }),
   showSites: (sitesMode, mapFocus) => {
@@ -253,7 +265,7 @@ export function connect(a: string, b: string, tag?: string): boolean {
   }
   const cable = newCable(doc, a, b, cableColor);
   update((d) => void d.cables.push(cable), tag);
-  if (st().preview) return false;
+  if (locked()) return false;
   useStore.setState({ selection: { type: 'port', id: a }, traced: a, outageId: undefined, connectFrom: undefined });
   return true;
 }

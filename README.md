@@ -2,7 +2,7 @@
 
 Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung. Für mehrere Kunden, deren Daten in der Datenbank streng getrennt sind.
 
-Stand: **Stufe 5**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
+InfraDesk läuft lokal auf einem Computer und antwortet nur diesem Computer.
 
 ## Starten
 
@@ -23,6 +23,17 @@ Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite)
 | `INFRADESK_DATA` | anderer Ordner für die Datenbank |
 | `DATABASE_URL` | PostgreSQL-Server (ab 16) statt der eingebetteten Datenbank. Der Benutzer braucht das Recht `CREATEROLE`. |
 
+## Anmeldung und Rechte
+
+Ohne Anmeldung arbeitet jeder an diesem Computer mit allen Daten. Im Menü oben rechts unter „Anmeldung einrichten“ wählst du Anmeldename und Passwort und wirst Administrator. Danach geht nichts mehr ohne Passwort, ausschalten lässt sich das nicht.
+
+- Unter „Benutzer und Rechte“ legst du Benutzer an und bestimmst je Kunde „ansehen“ oder „bearbeiten“. Kunden ohne Recht sieht der Benutzer nicht. Kunden, Benutzer, KI-Zugriff und Netzwerkscans verwalten nur Administratoren.
+- Neue Benutzer wählen ihr Passwort über einen Link, der einmal und sieben Tage gilt.
+- Nach 12 Stunden ohne Nutzung oder nach 14 Tagen ist eine neue Anmeldung nötig. Fünf falsche Passwörter führen zu einer Wartezeit.
+- Anmeldungen und geänderte Rechte stehen im Zugriffsprotokoll.
+
+Hat der einzige Administrator sein Passwort vergessen: InfraDesk beenden, im Ordner von InfraDesk `npx pnpm@10.28.0 reset-password <Anmeldename>` ausführen und nach dem Start den angezeigten Link öffnen.
+
 ## Kabel stecken
 
 Im Raumplan ziehst du das Kabel mit der Maus von der Netzwerkdose zum Arbeitsplatz. Umgekehrt geht es am Steckersymbol des ausgewählten Möbels, im Modus „Einrichten“ auch bei der Dose. Im Schrank ziehst du von Port zu Port.
@@ -38,6 +49,8 @@ Die Karte lädt ihre Bilder von [OpenStreetMap](https://www.openstreetmap.org/co
 ## KI anbinden
 
 Im Menü oben rechts unter „KI-Zugriff“ legst du je Kunde fest, was die KI darf. Voreinstellung ist „Aus“. Dort steht auch, wie sich Claude Desktop und Claude Code verbinden (MCP unter `/mcp`).
+
+Ist die Anmeldung eingerichtet, braucht jedes KI-Programm einen eigenen Schlüssel aus diesem Fenster. Es darf dann höchstens so viel wie der Benutzer, dem der Schlüssel gehört.
 
 Die KI liest Plan, Kabelwege, Ausfälle und Wartungen. Umbauten legt sie als Vorschlag an, den du in der Vorschau ansiehst und übernimmst oder ablehnst. Hat sich der Plan an derselben Stelle inzwischen geändert, wird der Vorschlag nicht übernommen.
 
@@ -67,7 +80,7 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.
@@ -76,7 +89,7 @@ Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positione
 
 ## Geplant
 
-Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
+Anbindungen wie Omada und Proxmox. Für den Betrieb auf einem Server kommen Docker, HTTPS und ein zweiter Faktor bei der Anmeldung dazu.
 
 ## Tasten
 

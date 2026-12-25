@@ -22,6 +22,6 @@ export default defineConfig({
     actionTimeout: 5_000,
     launchOptions: { executablePath: process.env.CHROME_PATH },
   },
-  // Der zweite Dienst bleibt leer, damit der erste Start geprüft werden kann
-  webServer: [service(5181), service(5182)],
+  // Der zweite Dienst bleibt leer, damit der erste Start geprüft werden kann. Beim dritten ist die Anmeldung eingerichtet.
+  webServer: [service(5181), service(5182), service(5183)],
 });

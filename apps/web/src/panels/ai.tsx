@@ -12,7 +12,7 @@ const ACCESS: Record<AiAccess, string> = {
   log: 'Die KI darf lesen und vorschlagen. Erledigte Wartungen trägt sie auf deine Ansage direkt ein.',
 };
 
-function CopyBlock({ label, text }: { label: string; text: string }) {
+export function CopyBlock({ label, text }: { label: string; text: string }) {
   const [done, setDone] = useState(false);
   return (
     <div className="flex items-start gap-1 rounded-lg bg-sunk py-1 pr-1 pl-3">
@@ -33,6 +33,9 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
   const tenantId = useSync((s) => s.tenantId);
   const company = useStore((s) => s.doc.company);
   const state = useQuery({ ...stateQuery, refetchOnWindowFocus: false });
+  const admin = useStore((s) => s.admin);
+  const login = !!state.data?.login;
+  const [key, setKey] = useState<string>();
   const setup = useQuery({ queryKey: ['ai-setup'], queryFn: () => api<{ script: string }>('GET', '/ai-setup'), staleTime: Infinity });
   const access = state.data?.tenants.find((t) => t.id === tenantId)?.ai ?? 'off';
   const save = useMutation({
@@ -47,7 +50,7 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
           <Segmented
             label={`Zugriff auf ${company}`}
             value={value}
-            onChange={(v) => save.mutate(v)}
+            onChange={(v) => (admin ? save.mutate(v) : useStore.getState().say('Das legt ein Administrator fest.'))}
             options={[
               { id: 'off', label: 'Aus' },
               { id: 'propose', label: 'Vorschlagen' },
@@ -67,23 +70,76 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
         {value !== 'off' && setup.data && (
           <div className="space-y-4 border-t border-line pt-4">
             <h3 className="font-semibold">Einmal verbinden</h3>
-            <div className="space-y-1.5">
-              <p className="text-sm">
-                <b>Claude Desktop:</b> Einstellungen, Entwickler, „Config bearbeiten“. Diesen Block eintragen, bei bereits vorhandenen „mcpServers“ nur den Teil „infradesk“. Danach Claude Desktop neu starten.
-              </p>
-              <CopyBlock label="Block" text={JSON.stringify({ mcpServers: { infradesk: { command: 'node', args: [setup.data.script, `${location.origin}/mcp`] } } }, null, 2)} />
-            </div>
-            <div className="space-y-1.5">
-              <p className="text-sm">
-                <b>Claude Code:</b> einmal in einem Terminal ausführen.
-              </p>
-              <CopyBlock label="Befehl" text={`claude mcp add --scope user --transport http infradesk ${location.origin}/mcp`} />
-            </div>
+            {login && <AiKeys created={key} onCreate={setKey} />}
+            {(!login || key) && (
+              <>
+                <div className="space-y-1.5">
+                  <p className="text-sm">
+                    <b>Claude Desktop:</b> Einstellungen, Entwickler, „Config bearbeiten“. Diesen Block eintragen, bei bereits vorhandenen „mcpServers“ nur den Teil „infradesk“. Danach Claude Desktop neu starten.
+                  </p>
+                  <CopyBlock label="Block" text={JSON.stringify({ mcpServers: { infradesk: { command: 'node', args: [setup.data.script, `${location.origin}/mcp`], ...(key && { env: { INFRADESK_KEY: key } }) } } }, null, 2)} />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-sm">
+                    <b>Claude Code:</b> einmal in einem Terminal ausführen.
+                  </p>
+                  <CopyBlock label="Befehl" text={`claude mcp add --scope user --transport http infradesk ${location.origin}/mcp${key ? ` --header "Authorization: Bearer ${key}"` : ''}`} />
+                </div>
+              </>
+            )}
             <p className="text-sm text-soft">InfraDesk muss laufen, während die KI damit arbeitet. Zum Ausprobieren: „Welche Wartungen sind bei {company} überfällig?“</p>
           </div>
         )}
       </div>
     </Dialog>
+  );
+}
+
+interface AiKey {
+  id: string;
+  name: string;
+  createdAt: string;
+  usedAt: string | null;
+}
+const day = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium' });
+
+/** Mit Anmeldung weist sich jedes KI-Programm mit einem eigenen Schlüssel aus. */
+function AiKeys({ created, onCreate }: { created?: string; onCreate: (key?: string) => void }) {
+  const client = useQueryClient();
+  const [name, setName] = useState('');
+  const { data } = useQuery({ queryKey: ['ai-keys'], queryFn: () => api<AiKey[]>('GET', '/ai-keys') });
+  const reload = () => client.invalidateQueries({ queryKey: ['ai-keys'] });
+  const add = useMutation({ mutationFn: () => api<{ token: string }>('POST', '/ai-keys', { name }), onSuccess: (r) => (onCreate(r.token), setName('')), onSettled: reload });
+  const remove = useMutation({ mutationFn: (id: string) => api('DELETE', `/ai-keys/${id}`), onSuccess: () => onCreate(undefined), onSettled: reload });
+  const error = add.error ?? remove.error;
+  return (
+    <div className="space-y-2 text-sm">
+      <p>Jedes KI-Programm bekommt einen eigenen Schlüssel. Damit darf es höchstens so viel wie du.</p>
+      <ul className="divide-y divide-line">
+        {data?.map((k) => (
+          <li key={k.id} className="flex items-center gap-2 py-1">
+            <span className="min-w-0 flex-1 truncate">
+              <b>{k.name}</b> <span className="text-soft">{k.usedAt ? `zuletzt ${day.format(new Date(k.usedAt))}` : 'noch nicht benutzt'}</span>
+            </span>
+            <Button variant="danger" aria-label={`Schlüssel ${k.name} löschen`} disabled={remove.isPending} onClick={() => remove.mutate(k.id)}>
+              Löschen
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), add.mutate())}>
+        <input required maxLength={200} aria-label="Name des Schlüssels" placeholder="z. B. Claude auf meinem PC" className="field" value={name} onChange={(e) => setName(e.target.value)} />
+        <Button type="submit" variant="solid" disabled={add.isPending || !name.trim()}>
+          Anlegen
+        </Button>
+      </form>
+      {error && (
+        <p role="alert" className="text-bad">
+          {error.message}
+        </p>
+      )}
+      {created && <p className="font-medium">Der neue Schlüssel steht unten schon im Text. Er wird nur jetzt angezeigt.</p>}
+    </div>
   );
 }
 
@@ -157,13 +213,14 @@ function ProposalCard({ proposal, onClose }: { proposal: Proposal; onClose: () =
 }
 
 export function ProposalsButton() {
+  const readOnly = useStore((s) => s.readOnly);
   const count = useSync((s) => (s.proposals ? s.proposals.split(',').length : 0));
   const [open, setOpen] = useState(false);
   const list = useProposals();
   const close = () => setOpen(false);
   return (
     <>
-      {count > 0 && (
+      {count > 0 && !readOnly && (
         <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg bg-[#16a35a]/15 px-3 text-sm font-medium hover:bg-[#16a35a]/25">
           <Sparkles size={16} />
           <span className="max-[1199px]:sr-only">{count === 1 ? 'Vorschlag' : 'Vorschläge'}</span>

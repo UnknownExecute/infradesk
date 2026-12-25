@@ -72,7 +72,7 @@ export class Db {
     });
   }
 
-  /** Voller Zugriff. Nur für Benutzer und die Kundenliste, nie für Kundendaten. */
+  /** Voller Zugriff. Nur für Benutzer, Rechte und die Kundenliste, nie für Kundendaten. */
   system<T>(fn: (q: Query) => Promise<T>) {
     return this.driver.transaction((q) => fn(q));
   }

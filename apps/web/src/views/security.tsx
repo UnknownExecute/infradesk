@@ -3,7 +3,7 @@ import { useState } from 'react';
 import {
   CONTROLS, SECURITY_TEMPLATES, defaultPeriod, evidence, planSecurity, securityStatus, securityTemplate, today, type Check, type HistoryEntry, type SecurityStatus,
 } from '@infradesk/model';
-import { useStore } from '../model/store';
+import { locked, useStore } from '../model/store';
 import { targetName } from '../panels/dialogs';
 import { Button, Field, dueText, formatDate } from '../ui/kit';
 import { csvCell, download, Table, TD, TR } from './tables';
@@ -35,7 +35,7 @@ export function SecurityTab() {
   const plan = (only?: string[]) => {
     let n = 0;
     update((d) => void (n = planSecurity(d, today(), only).length));
-    if (!useStore.getState().preview) say(n === 1 ? 'Eine Aufgabe eingeplant.' : `${n} Aufgaben eingeplant.`);
+    if (!locked()) say(n === 1 ? 'Eine Aufgabe eingeplant.' : `${n} Aufgaben eingeplant.`);
   };
   return (
     <>

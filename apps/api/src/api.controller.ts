@@ -1,13 +1,14 @@
 import { fileURLToPath } from 'node:url';
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { KINDS } from '@infradesk/model';
 import { z } from 'zod';
+import { parse, title } from './parse';
+import { Me, MyRole, Need } from './auth.guard';
+import { AuthService, type Role, type User } from './auth.service';
 import { PlansService } from './plans.service';
 import { ScanService } from './scan.service';
 import { SupportService } from './support.service';
 
-const title = z.string().trim().min(1).max(200);
-const Me = z.object({ name: title });
 const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) });
 const Ai = z.object({ ai: z.enum(['off', 'propose', 'log']) });
 const Accept = z.object({ rev: z.number().int() });
@@ -29,108 +30,109 @@ const Changes = z.object({
     .refine((list) => new Set(list.map((c) => `${c.kind}/${c.id}`)).size === list.length, 'Jedes Objekt darf nur einmal vorkommen.'),
 });
 
-function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const r = schema.safeParse(body);
-  if (r.success) return r.data;
-  const issue = r.error.issues[0]!;
-  throw new BadRequestException(`Ungültige Anfrage (${issue.path.join('.')}): ${issue.message}`);
-}
-
 @Controller('api')
 export class ApiController {
   constructor(
+    @Inject(AuthService) private readonly auth: AuthService,
     @Inject(PlansService) private readonly plans: PlansService,
     @Inject(SupportService) private readonly support: SupportService,
     @Inject(ScanService) private readonly scans: ScanService,
   ) {}
 
-  @Get('state')
-  async state() {
-    return { user: (await this.plans.me()) ?? null, tenants: await this.plans.tenants() };
-  }
-
-  @Put('me')
-  saveMe(@Body() body: unknown) {
-    return this.plans.saveMe(parse(Me, body).name);
-  }
-
   @Post('tenants')
-  async createTenant(@Body() body: unknown) {
+  @Need('admin')
+  createTenant(@Me() user: User, @Body() body: unknown) {
     const { name, template } = parse(NewTenant, body);
-    return this.plans.createTenant(await this.user(), name, template);
+    return this.plans.createTenant(user, name, template);
   }
 
   @Get('tenants/:id/plan')
-  plan(@Param('id', ParseUUIDPipe) id: string) {
-    return this.plans.plan(id);
+  @Need('view')
+  async plan(@MyRole() role: Role, @Param('id', ParseUUIDPipe) id: string) {
+    return { ...(await this.plans.plan(id)), role };
   }
 
   @Get('tenants/:id/version')
-  version(@Param('id', ParseUUIDPipe) id: string) {
-    return this.plans.version(id);
+  @Need('view')
+  async version(@MyRole() role: Role, @Param('id', ParseUUIDPipe) id: string) {
+    return { ...(await this.plans.version(id)), role };
   }
 
   @Post('tenants/:id/changes')
+  @Need('edit')
   @HttpCode(200)
-  async change(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return this.plans.change(await this.user(), 'ui', id, parse(Changes, body).changes);
+  change(@Me() user: User, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.plans.change(user, 'ui', id, parse(Changes, body).changes);
   }
 
   @Get('tenants/:id/log')
+  @Need('view')
   log(@Param('id', ParseUUIDPipe) id: string, @Query('before') before?: string) {
     return this.plans.log(id, before === undefined ? undefined : parse(z.coerce.number().int().min(0).max(2 ** 31 - 1), before));
   }
 
   @Get('support')
+  @Need('user')
   cycles(@Query('products') products: unknown) {
     return this.support.cycles(parse(Products, products));
   }
 
   /** Was der Benutzer braucht, um sein KI-Programm zu verbinden */
   @Get('ai-setup')
+  @Need('user')
   aiSetup() {
     return { script: fileURLToPath(new URL('../mcp-stdio.mjs', import.meta.url)) };
   }
 
   @Put('tenants/:id/ai')
-  setAi(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return this.plans.setAi(id, parse(Ai, body).ai);
+  @Need('admin')
+  async setAi(@Me() user: User, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const tenant = await this.plans.setAi(id, parse(Ai, body).ai);
+    await this.auth.record(user, `KI-Zugriff auf ${tenant.name}: ${{ off: 'aus', propose: 'vorschlagen', log: 'vorschlagen und Wartung eintragen' }[tenant.ai]}`);
+    return tenant;
   }
 
   @Get('tenants/:id/proposals')
+  @Need('view')
   proposals(@Param('id', ParseUUIDPipe) id: string) {
     return this.plans.proposals(id);
   }
 
   @Post('tenants/:id/proposals/:proposal/accept')
+  @Need('edit')
   @HttpCode(200)
-  async accept(@Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string, @Body() body: unknown) {
-    return this.plans.accept(await this.user(), id, proposal, parse(Accept, body).rev);
+  accept(@Me() user: User, @Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string, @Body() body: unknown) {
+    return this.plans.accept(user, id, proposal, parse(Accept, body).rev);
   }
 
   @Post('tenants/:id/proposals/:proposal/reject')
+  @Need('edit')
   @HttpCode(200)
-  async reject(@Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string) {
-    return this.plans.close(id, proposal, 'rejected', (await this.user()).name);
+  reject(@Me() user: User, @Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string) {
+    return this.plans.close(id, proposal, 'rejected', user.name);
   }
 
   @Get('tenants/:id/scan')
+  @Need('view')
   scan(@Param('id', ParseUUIDPipe) id: string) {
     return this.scans.status(id);
   }
 
   @Post('tenants/:id/scan')
+  @Need('admin')
   startScan(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.scans.start(id, parse(Scan, body).network);
   }
 
   @Post('tenants/:id/scan/stop')
+  @Need('admin')
   @HttpCode(200)
   stopScan(@Param('id', ParseUUIDPipe) id: string) {
     return this.scans.stop(id);
   }
 
   @Post('tenants/:id/scan/ignore')
+  @Need('edit')
   @HttpCode(200)
   ignore(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { key, ignored } = parse(Ignore, body);
@@ -138,14 +140,9 @@ export class ApiController {
   }
 
   @Post('tenants/:id/services/check')
+  @Need('admin')
   @HttpCode(200)
   checkServices(@Param('id', ParseUUIDPipe) id: string) {
     return this.scans.services(id);
-  }
-
-  private async user() {
-    const user = await this.plans.me();
-    if (!user) throw new BadRequestException('Bitte zuerst deinen Namen eintragen.');
-    return user;
   }
 }

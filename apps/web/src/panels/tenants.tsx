@@ -9,14 +9,14 @@ import { Button, Dialog, Field, Segmented } from '../ui/kit';
 
 type Template = 'empty' | 'demo';
 
-const saveName = (name: string) => api<{ name: string }>('PUT', '/me', { name });
+export const saveName = (name: string) => api<{ name: string }>('PUT', '/me', { name });
 
 async function createTenant(name: string, template: Template) {
   const tenant = await api<Tenant>('POST', '/tenants', { name, template });
   await openTenant(tenant.id);
 }
 
-const Problem = ({ error }: { error: Error | null }) =>
+export const Problem = ({ error }: { error: Error | null }) =>
   error && (
     <p role="alert" className="text-sm text-bad">
       {error.message}
@@ -115,41 +115,8 @@ function NewTenantDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function NameDialog({ onClose }: { onClose: () => void }) {
-  const client = useQueryClient();
-  const [name, setName] = useState(useStore.getState().userName);
-  const save = useMutation({
-    mutationFn: () => saveName(name),
-    onSuccess: (user) => {
-      useStore.setState({ userName: user.name });
-      void client.invalidateQueries(stateQuery);
-      onClose();
-    },
-  });
-  return (
-    <Dialog title="Dein Name" onClose={onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <Field label="Steht ab jetzt im Protokoll. Ältere Einträge behalten den alten Namen.">
-          <input required maxLength={200} className="field" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Problem error={save.error} />
-        <div className="flex justify-end">
-          <Button type="submit" variant="solid" disabled={save.isPending || !name.trim()}>
-            Speichern
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
 export function TenantMenu() {
+  const admin = useStore((s) => s.admin);
   const company = useStore((s) => s.doc.company);
   const floor = useStore((s) => {
     const site = s.doc.sites.length > 0 && siteById(s.doc, s.siteId);
@@ -198,10 +165,12 @@ export function TenantMenu() {
               </li>
             ))}
           </ul>
-          <button type="button" className={`${entry} mt-1 font-medium`} onClick={() => (setOpen(false), setAdding(true))}>
-            <Plus size={16} />
-            Neuer Kunde
-          </button>
+          {admin && (
+            <button type="button" className={`${entry} mt-1 font-medium`} onClick={() => (setOpen(false), setAdding(true))}>
+              <Plus size={16} />
+              Neuer Kunde
+            </button>
+          )}
         </div>
       )}
       {adding && <NewTenantDialog onClose={() => setAdding(false)} />}
@@ -212,10 +181,12 @@ export function TenantMenu() {
 /** Meldet sich nur, wenn etwas nicht gespeichert ist. */
 export function SyncStatus() {
   const status = useSync((s) => s.status);
+  const readOnly = useStore((s) => s.readOnly);
   return (
     <span aria-live="polite" className="shrink-0 text-sm">
+      {readOnly && <span className="rounded-full bg-sunk px-3 py-1 text-soft">Nur ansehen</span>}
       {status === 'offline' && (
-        <span className="inline-flex items-center gap-1.5 px-2 font-medium text-bad" title="InfraDesk läuft nicht. Sobald es wieder läuft, wird automatisch gespeichert.">
+        <span className="inline-flex items-center gap-1.5 px-2 font-medium text-bad" title="InfraDesk ist gerade nicht erreichbar. Sobald es geht, wird automatisch gespeichert.">
           <CloudOff size={16} />
           Nicht gespeichert
         </span>
