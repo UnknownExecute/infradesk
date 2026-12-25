@@ -243,3 +243,34 @@ for (const area of ['Verkabelung', 'Geräte', 'Personen'])
     await page.getByRole('button', { name: area }).click();
     await expect(page.getByRole('row').nth(5)).toBeVisible();
   });
+
+test('Kabel im Raumplan von der Dose zum Arbeitsplatz ziehen', async ({ page }) => {
+  const box = page.locator('[data-name="Dose 02"]');
+  const desk = page.getByRole('button', { name: 'Jonas Huber', exact: true });
+  await settle(desk);
+  // Der PC steckt schon, also fragt InfraDesk, was dazukommt
+  await pull(page, await center(box), await center(desk));
+  await page.getByRole('dialog').getByRole('button', { name: 'Telefon' }).click();
+  await expect(details(page)).toContainText('TEL-10');
+  await expect(details(page)).toContainText('Patchfeld B, Port 2');
+  await expect(page.getByRole('navigation', { name: 'Kabelweg' })).toContainText('Dose 02');
+  await page.getByRole('button', { name: /^Rückgängig/ }).click();
+  await expect(details(page)).not.toContainText('TEL-10');
+  await expect(details(page).getByRole('button', { name: 'Kabel an LAN abziehen' })).toHaveCount(1);
+
+  // Wartet genau ein Gerät, steckt das Kabel sofort, auch vom Arbeitsplatz aus gezogen
+  await details(page).getByRole('button', { name: 'Kabel an LAN abziehen' }).click();
+  await expect(details(page)).not.toContainText('SW-01, Port 2');
+  await settle(desk);
+  await pull(page, await center(page.locator('[data-plug]')), await center(box));
+  await expect(details(page)).toContainText('SW-01, Port 2');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Im Modus Einrichten verschiebt Ziehen die Dose, das Kabel hängt am Griff
+  await page.getByRole('button', { name: 'Einrichten' }).click();
+  await settle(desk);
+  await box.click();
+  await settle(desk);
+  await pull(page, await center(page.locator('[data-plug]')), await center(desk));
+  await expect(page.getByRole('dialog')).toContainText('Was bekommt das Kabel');
+});

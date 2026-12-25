@@ -141,3 +141,13 @@ export function freeAt(doc: Doc, rackId: string, unit: number, size: number, exc
     return unit < d.unit + h && d.unit < unit + size;
   });
 }
+
+/** Freie Anschlüsse eines Möbels. An der Dose zuerst die, die schon zum Schrank durchverbunden sind. */
+export function freePorts(doc: Doc, itemId: string, side: PortDef['side'] = 'front'): PortRef[] {
+  const wired = (p: PortRef) => !!p.def.through && !!cableAt(doc, portId(p.device.id, p.def.through));
+  return doc.devices
+    .filter((d) => d.itemId === itemId)
+    .flatMap((device) => deviceType(device.typeId).ports.map((def) => ({ id: portId(device.id, def.key), device, def })))
+    .filter((p) => (!p.def.through || p.def.side === side) && !cableAt(doc, p.id))
+    .sort((a, b) => Number(wired(b)) - Number(wired(a)));
+}

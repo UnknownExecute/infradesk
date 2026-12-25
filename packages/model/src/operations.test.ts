@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { demoDoc, emptyDoc } from './demo';
 import { applyChanges, confirm, diff, outdated } from './diff';
 import { stable, toEntities } from './entities';
-import { trace } from './graph';
+import { freePorts, trace } from './graph';
 import { findPort, logMaintenance, runAll, type Operation } from './operations';
 import { lostServices, serviceTree, support } from './services';
 import { docProblems, parseEntity } from './validate';
@@ -121,4 +121,13 @@ describe('Dienste', () => {
     expect(support('9', cycles, '2025-12-25')?.state).toBe('ok');
     expect(support('120', cycles, '2025-12-25')).toBeUndefined();
   });
+});
+
+it('nimmt an der Dose zuerst den Anschluss, der zum Schrank führt', () => {
+  const doc = demoDoc();
+  const box = doc.devices.find((d) => d.name === 'Dose 02')!;
+  expect(freePorts(doc, box.itemId).map((p) => p.def.key)).toEqual(['2']);
+  doc.cables = doc.cables.filter((c) => ![c.a, c.b].some((p) => p === `${box.id}:1` || p === `${box.id}:r1`));
+  expect(freePorts(doc, box.itemId).map((p) => p.def.key)).toEqual(['2', '1']);
+  expect(freePorts(doc, box.itemId, 'rear').map((p) => p.def.key)).toEqual(['r1']);
 });

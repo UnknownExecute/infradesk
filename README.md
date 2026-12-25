@@ -23,6 +23,10 @@ Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite)
 | `INFRADESK_DATA` | anderer Ordner für die Datenbank |
 | `DATABASE_URL` | PostgreSQL-Server (ab 16) statt der eingebetteten Datenbank. Der Benutzer braucht das Recht `CREATEROLE`. |
 
+## Kabel stecken
+
+Im Raumplan ziehst du das Kabel mit der Maus von der Netzwerkdose zum Arbeitsplatz. Umgekehrt geht es am Steckersymbol des ausgewählten Möbels, im Modus „Einrichten“ auch bei der Dose. Im Schrank ziehst du von Port zu Port.
+
 ## KI anbinden
 
 Im Menü oben rechts unter „KI-Zugriff“ legst du je Kunde fest, was die KI darf. Voreinstellung ist „Aus“. Dort steht auch, wie sich Claude Desktop und Claude Code verbinden (MCP unter `/mcp`).

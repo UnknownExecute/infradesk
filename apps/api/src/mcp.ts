@@ -72,7 +72,7 @@ const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
 const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
 
 function createServer(plans: PlansService, versions: SupportService, scans: ScanService) {
-  const server = new McpServer({ name: 'infradesk', version: '0.5.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'infradesk', version: '0.5.1' }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
   const allowed = async () => (await plans.tenants()).filter((t) => t.ai !== 'off');

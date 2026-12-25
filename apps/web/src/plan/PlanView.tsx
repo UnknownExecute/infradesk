@@ -1,6 +1,6 @@
 import { Minus, Plus, Maximize } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { outage, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
+import { freePorts, outage, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
 import {
   addItem,
   addOpening,
@@ -12,7 +12,8 @@ import {
 import type { Item, Opening, Room } from '@infradesk/model';
 import { dueTone, IconButton, MARK } from '../ui/kit';
 import { drag, usePanZoom, type Box, type Insets } from '../ui/usePanZoom';
-import { bounds, routes, tracePortOf } from './geometry';
+import { anchor, bounds, routes, tracePortOf } from './geometry';
+import { PlugDialog, plugIn, type Plug } from './PlugDialog';
 import { PlanLibrary, type Tool } from './PlanLibrary';
 import { initials, ItemShape, OpeningShape, Patterns, RoomFloor, RoomShade, WALL } from './shapes';
 
@@ -24,6 +25,9 @@ export const insetsFor = (panel: boolean, library: boolean): Insets => {
 };
 
 const rackBox = (i: Item): Box => ({ x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h });
+
+/** Möbel, von denen sich ein Kabel ziehen lässt */
+const PLUGS = new Set<Item['kind']>(['desk', 'outlet', 'ap', 'printer', 'tv']);
 
 type Ghost =
   | { kind: 'item'; item: Omit<Item, 'id'> }
@@ -56,6 +60,8 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<Box>();
   const [ghost, setGhost] = useState<Ghost>();
+  const [pulling, setPulling] = useState<{ from: Item; to: Pt; over?: Item }>();
+  const [plug, setPlug] = useState<Plug>();
   const busy = useRef(false);
 
   const fitAll = useCallback(
@@ -124,6 +130,59 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
     if (item.rack) return void enterRack(item);
     select({ type: 'item', id: item.id });
     traceFrom(tracePortOf(doc, item));
+  };
+
+  /* ---------- Kabel ziehen ---------- */
+
+  /** Möbel mit Netzwerkanschluss unter dem Zeiger, bei kleinen Dosen auch knapp daneben */
+  const plugAt = (ev: PointerEvent, from: Item) => {
+    const usable = doc.items.filter((i) => i.id !== from.id && (i.rack || PLUGS.has(i.kind)));
+    const id = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-id]')?.getAttribute('data-id');
+    const p = toWorld(ev.clientX, ev.clientY);
+    const near = usable.filter((i) => i.kind === 'outlet' && Math.hypot(i.x - p.x, i.y - p.y) * k < 22);
+    return near[0] ?? usable.find((i) => i.id === id);
+  };
+
+  const plugTogether = (from: Item, to: Item) => {
+    const { say } = useStore.getState();
+    const box = [from, to].find((i) => i.kind === 'outlet');
+    const rack = [from, to].find((i) => i.rack);
+    const other = from === box || from === rack ? to : from;
+    const none = (i: Item) => say(`An ${i.name} ist kein Anschluss mehr frei.`);
+    if (rack) {
+      // Im Schrank gibt es viele Ports, dort wählt man selbst
+      const start = freePorts(doc, other.id, 'rear')[0];
+      return start ? set({ connectFrom: start.id }) : none(other);
+    }
+    if (!box || other.kind === 'outlet') return say('Zieh das Kabel zwischen einer Dose und einem Arbeitsplatz oder Gerät.');
+    const port = freePorts(doc, box.id)[0];
+    if (!port) return none(box);
+    const waiting = freePorts(doc, other.id);
+    if (waiting.length === 1) plugIn(port.id, waiting[0]!.id, other);
+    else if (other.kind === 'desk') setPlug({ port: port.id, desk: other });
+    else none(other);
+  };
+
+  const pullCable = (e: React.PointerEvent, item: Item, onClick?: () => void) => {
+    if (e.button === 2) return;
+    e.stopPropagation();
+    const start = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    drag(e, {
+      move: (ev) => {
+        if (multi.current) return setPulling(undefined);
+        if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 5) return;
+        moved = true;
+        setPulling({ from: item, to: toWorld(ev.clientX, ev.clientY), over: plugAt(ev, item) });
+      },
+      end: (ev, cancelled) => {
+        setPulling(undefined);
+        if (cancelled || multi.current) return;
+        if (!moved) return onClick?.();
+        const target = plugAt(ev, item);
+        if (target) plugTogether(item, target);
+      },
+    });
   };
 
   /* ---------- Einrichten ---------- */
@@ -347,6 +406,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
   }, [set]);
 
   const person = (item: Item) => doc.people.find((p) => p.id === item.personId);
+  const plugItem = drawing || pulling || selection?.type !== 'item' ? undefined : doc.items.find((i) => i.id === selection.id && PLUGS.has(i.kind));
   const selRoom = selection?.type === 'room' ? doc.rooms.find((r) => r.id === selection.id) : undefined;
 
   const background = (e: React.PointerEvent) => {
@@ -368,7 +428,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         transform={`translate(${item.x} ${item.y})`}
         opacity={dim && !item.rack ? 0.42 : 1}
         className={rackHint ? 'group' : undefined}
-        style={{ cursor: editing ? 'move' : 'pointer', outline: 'none' }}
+        style={{ cursor: editing ? 'move' : item.kind === 'outlet' && !preview ? 'crosshair' : 'pointer', outline: 'none' }}
         role="button"
         tabIndex={0}
         aria-label={item.rack ? `${item.name} öffnen` : (who?.name ?? item.name)}
@@ -380,6 +440,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         onPointerDown={(e) => {
           if (drawing) return;
           if (editing) return moveItem(e, item);
+          if (item.kind === 'outlet' && !preview) return pullCable(e, item, () => clickItem(item));
           e.stopPropagation();
           startPan(e, () => clickItem(item));
         }}
@@ -596,6 +657,35 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
             </g>
           )}
 
+          {plugItem && !preview && (
+            <g
+              data-plug
+              transform={`translate(${plugItem.x + (plugItem.rot % 180 ? plugItem.h : plugItem.w) / 2 + 16 / k} ${plugItem.y + (plugItem.rot % 180 ? plugItem.w : plugItem.h) / 2 + 16 / k}) scale(${1 / k})`}
+              style={{ cursor: 'crosshair' }}
+              onPointerDown={(e) => pullCable(e, plugItem)}
+            >
+              <title>Kabel ziehen</title>
+              <circle r="14" fill="var(--trace)" stroke="var(--panel)" strokeWidth="2.5" />
+              <path d="M-3 -7V-3M3 -7V-3M-5.5 -3H5.5V0A5.5 5.5 0 0 1 -5.5 0ZM0 5.5V9" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          )}
+          {pulling && (
+            <g pointerEvents="none" fill="none" stroke="var(--trace)" data-pulling>
+              {pulling.over && (
+                <rect
+                  x={pulling.over.x - pulling.over.w / 2 - 8}
+                  y={pulling.over.y - pulling.over.h / 2 - 8}
+                  width={pulling.over.w + 16}
+                  height={pulling.over.h + 16}
+                  rx="7"
+                  transform={`rotate(${pulling.over.rot} ${pulling.over.x} ${pulling.over.y})`}
+                  strokeWidth={3 / k}
+                />
+              )}
+              <line x1={anchor(pulling.from).x} y1={anchor(pulling.from).y} x2={(pulling.over ? anchor(pulling.over) : pulling.to).x} y2={(pulling.over ? anchor(pulling.over) : pulling.to).y} strokeWidth={4 / k} strokeLinecap="round" />
+            </g>
+          )}
+
           {editing && selRoom && (
             <g>
               <rect x={selRoom.x} y={selRoom.y} width={selRoom.w} height={selRoom.h} fill="none" stroke="var(--trace)" strokeWidth={2.5 / k} pointerEvents="none" />
@@ -670,6 +760,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
           </div>
         </div>
       )}
+      {plug && <PlugDialog plug={plug} onClose={() => setPlug(undefined)} />}
       <ZoomBar onZoom={zoomBy} onFit={() => void fitAll()} shifted={!!selection} />
     </div>
   );

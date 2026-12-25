@@ -221,7 +221,7 @@ export function addDevice(typeId: string, itemId: string, unit?: number): Device
   return device;
 }
 
-export function connect(a: string, b: string): boolean {
+export function connect(a: string, b: string, tag?: string): boolean {
   const { doc, update, say, cableColor } = st();
   const problem = connectProblem(doc, a, b);
   if (problem) {
@@ -229,7 +229,7 @@ export function connect(a: string, b: string): boolean {
     return false;
   }
   const cable = newCable(doc, a, b, cableColor);
-  update((d) => void d.cables.push(cable));
+  update((d) => void d.cables.push(cable), tag);
   if (st().preview) return false;
   useStore.setState({ selection: { type: 'port', id: a }, traced: a, outageId: undefined, connectFrom: undefined });
   return true;
