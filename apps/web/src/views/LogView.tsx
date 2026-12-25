@@ -31,7 +31,7 @@ const FIELD: Record<string, string> = {
   company: 'Firma', floor: 'Etage', name: 'Name', role: 'Funktion', email: 'E-Mail', phone: 'Telefon', personId: 'Person',
   rack: 'Schrankgröße', ip: 'IP-Adresse', serial: 'Seriennummer', note: 'Notiz', bought: 'Kaufdatum', unit: 'Höheneinheit',
   itemId: 'Standort', color: 'Farbe', type: 'Kabeltyp', length: 'Länge', label: 'Beschriftung', title: 'Titel', due: 'Fälligkeit',
-  parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
+  template: 'Vorlage', target: 'Objekt', parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
   everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN',
   x: 'Position', y: 'Position', trunkY: 'Kabeltrasse', w: 'Größe', h: 'Größe', len: 'Größe', rot: 'Drehung', flip: 'Anschlag', dir: 'Ausrichtung',
 };

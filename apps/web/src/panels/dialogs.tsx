@@ -1,16 +1,18 @@
 import { Check, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { CATEGORY_LABEL, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
+import { CATEGORY_LABEL, COMPANY, WHOLE, fromTemplate, securityTemplate, type Check as Proof, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
 import { connectProblem } from '@infradesk/model';
 import { connect, finishTask, showDevice, useStore } from '../model/store';
 import type { Doc, Task } from '@infradesk/model';
 import { tracePortOf } from '../plan/geometry';
-import { Button, Dialog, dueText, Field, IconButton } from '../ui/kit';
+import { TEMPLATE_OPTIONS } from '../views/security';
+import { Button, Dialog, dueText, Field, IconButton, Segmented } from '../ui/kit';
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 export function targetName(doc: Doc, id: string) {
+  if (id === COMPANY) return WHOLE;
   const d = doc.devices.find((x) => x.id === id);
   return d ? deviceLabel(doc, d) : ([...doc.items, ...doc.services].find((i) => i.id === id)?.name ?? 'unbekannt');
 }
@@ -165,10 +167,12 @@ export function TaskDialog({ id }: { id: string }) {
   const { update, endGesture, say } = useStore.getState();
   const task = doc.tasks.find((t) => t.id === id);
   const [note, setNote] = useState('');
+  const [result, setResult] = useState<Proof['result']>('ok');
   const [step, setStep] = useState('');
   const close = () => useStore.setState({ taskId: undefined });
   if (!task) return null;
   const change = (fn: (t: Task) => void, tag?: string) => update((d) => fn(d.tasks.find((t) => t.id === id)!), tag);
+  const controls = securityTemplate(task.template)?.controls;
   const open = task.steps.filter((s) => !s.done).length;
   return (
     <Dialog title="Wartung" onClose={close}>
@@ -177,10 +181,17 @@ export function TaskDialog({ id }: { id: string }) {
           <input className="field text-base font-semibold" value={task.title} onChange={(e) => change((t) => (t.title = e.target.value), `tt-${id}`)} />
         </Field>
         <p className="text-sm">
-          <button type="button" className="font-medium underline underline-offset-4" onClick={() => (close(), openTarget(task.targetId))}>
-            {targetName(doc, task.targetId)}
-          </button>
-          <span className="text-soft">, {dueText(task.due)}</span>
+          {task.targetId === COMPANY ? (
+            <span className="font-medium">{WHOLE}</span>
+          ) : (
+            <button type="button" className="font-medium underline underline-offset-4" onClick={() => (close(), openTarget(task.targetId))}>
+              {targetName(doc, task.targetId)}
+            </button>
+          )}
+          <span className="text-soft">
+            , {dueText(task.due)}
+            {controls && `, ISO 27001 Anhang A ${controls.join(', ')}`}
+          </span>
         </p>
         <div className="grid grid-cols-2 gap-2.5">
           <Field label="Fällig am">
@@ -198,7 +209,26 @@ export function TaskDialog({ id }: { id: string }) {
           </Field>
         </div>
         <div>
-          <h3 className="mb-1 text-sm font-semibold">Checkliste</h3>
+          <div className="mb-1 flex min-h-9 items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold">Checkliste</h3>
+            {!task.steps.length && (
+              <select
+                aria-label="Vorlage"
+                className="field w-64"
+                value=""
+                onChange={(e) => change((t) => void Object.assign(t, fromTemplate(securityTemplate(e.target.value)!)))}
+              >
+                <option value="" disabled>
+                  Vorlage übernehmen
+                </option>
+                {TEMPLATE_OPTIONS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <ul>
             {task.steps.map((s, i) => (
               <li key={i} className="flex items-center gap-1">
@@ -227,7 +257,16 @@ export function TaskDialog({ id }: { id: string }) {
             </IconButton>
           </form>
         </div>
-        <Field label="Notiz für den Verlauf">
+        <Segmented
+          label="Ergebnis"
+          value={result}
+          onChange={setResult}
+          options={[
+            { id: 'ok', label: 'In Ordnung' },
+            { id: 'issues', label: 'Mängel gefunden' },
+          ]}
+        />
+        <Field label={result === 'ok' ? 'Notiz für den Verlauf' : 'Welche Mängel? Dafür entsteht eine Folgeaufgabe in zwei Wochen.'}>
           <textarea className="field" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -237,8 +276,10 @@ export function TaskDialog({ id }: { id: string }) {
           <Button
             variant="solid"
             icon={<Check size={17} />}
+            disabled={result === 'issues' && !note.trim()}
             onClick={() => {
-              finishTask(id, note);
+              if (useStore.getState().preview) return say('Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.');
+              finishTask(id, note, result);
               close();
               say(task.everyMonths ? 'Erledigt und im Verlauf eingetragen. Der nächste Termin steht.' : 'Erledigt und im Verlauf eingetragen.');
             }}

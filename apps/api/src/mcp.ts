@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import {
   CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, findDevice, findPort,
-  findTarget, itemOf, lostServices, outage, personOf, portId, resolvePort, roomOf, serviceSoftware, serviceTree, support, today, trace, type Cycle, type Device, type Doc, type Service,
+  findTarget, itemOf, lostServices, outage, personOf, portId, resolvePort, roomOf, securityStatus, securityTemplate, serviceSoftware, serviceTree, support, today, trace, type Cycle, type Device, type Doc, type Service,
 } from '@infradesk/model';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
@@ -57,7 +57,7 @@ const tasks = (doc: Doc, until?: string) =>
     .sort((a, b) => a.due.localeCompare(b.due))
     .map((t) => drop({
       id: t.id, title: t.title, target: findTarget(doc, t.targetId).name, due: t.due, overdue: t.due < today() || undefined,
-      every_months: t.everyMonths, steps: t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`),
+      every_months: t.everyMonths, iso_controls: securityTemplate(t.template)?.controls, steps: t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`),
     }));
 
 const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
@@ -179,6 +179,12 @@ function createServer(plans: PlansService, versions: SupportService) {
   tool('list_maintenance', 'Wartungen auflisten', 'Geplante Wartungen, überfällige zuerst', z.object({ customer, within_months: z.number().int().min(0).max(120).optional().describe('Nur bis so viele Monate ab heute') }), true, async (a) =>
     tasks(await doc(a.customer), a.within_months === undefined ? undefined : addMonths(today(), a.within_months)));
 
+  tool('get_security_status', 'Sicherheitsaufgaben ansehen', 'Wiederkehrende Sicherheitsaufgaben nach ISO 27001 Anhang A: was eingeplant, überfällig oder noch nicht eingeplant ist und wann es zuletzt erledigt wurde. Fehlende mit propose_changes und plan_security vorschlagen.', z.object({ customer }), true, async (a) =>
+    securityStatus(await doc(a.customer), today()).map((s) => drop({
+      template: s.template.id, title: s.template.title, iso_controls: s.template.controls, state: s.state, next_due: s.tasks[0]?.due,
+      last: s.last && `${s.last.date} ${s.last.by}, ${s.last.check!.result === 'ok' ? 'in Ordnung' : 'Mängel'}`,
+    })));
+
   tool('list_device_types', 'Gerätetypen auflisten', 'Gerätebibliothek mit den IDs für add_device. Fehlt ein Modell, nimm den passenden Typ von „Standard“ und nenne das Modell in der Notiz.', z.object({}), true, async () =>
     DEVICE_TYPES.map((t) => drop({ id: t.id, vendor: t.vendor, model: t.model, category: CATEGORY_LABEL[t.category], units: t.units, ports: t.ports.map((p) => p.key).join(' ') })));
 
@@ -208,9 +214,10 @@ function createServer(plans: PlansService, versions: SupportService) {
 
   tool(
     'log_maintenance', 'Wartung eintragen',
-    'Trägt eine erledigte Wartung ein. Nur aufrufen, wenn der Benutzer sagt, dass sie erledigt ist. Entweder task (geplante Wartung) oder target (Gerät oder Schrank, ungeplant).',
+    'Trägt eine erledigte Wartung ein. Nur aufrufen, wenn der Benutzer sagt, dass sie erledigt ist. Entweder task (geplante Wartung) oder target (Gerät, Schrank oder Dienst, ungeplant).',
     z.object({
       customer, task: z.string().optional().describe('Titel oder ID aus list_maintenance'), target: z.string().optional(), note: z.string().min(1).max(5000).describe('Ergebnis in Worten'),
+      result: z.enum(['ok', 'issues']).optional().describe('issues: Mängel gefunden, note beschreibt sie. Legt eine Folgeaufgabe an.'),
       steps_done: z.array(z.string()).optional().describe('Erledigte Schritte der Checkliste im Wortlaut'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     }),
     false,
@@ -218,7 +225,7 @@ function createServer(plans: PlansService, versions: SupportService) {
       const t = await tenant(a.customer);
       if (t.ai !== 'log') throw new OperationError('Der Benutzer hat der KI für diesen Kunden nicht erlaubt, Wartungen einzutragen. Das geht in InfraDesk: Menü oben rechts, „KI-Zugriff“.');
       const user = await plans.me();
-      return plans.logMaintenance(user!, t.id, { task: a.task, target: a.target, note: a.note, stepsDone: a.steps_done, date: a.date });
+      return plans.logMaintenance(user!, t.id, { task: a.task, target: a.target, note: a.note, stepsDone: a.steps_done, result: a.result, date: a.date });
     },
   );
 

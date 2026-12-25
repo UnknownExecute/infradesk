@@ -9,3 +9,4 @@ export * from './commands';
 export * from './operations';
 export * from './diff';
 export * from './services';
+export * from './security';

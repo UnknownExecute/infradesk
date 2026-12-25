@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import {
   cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, toEntities,
   completeTask, connectProblem, newCable, nextName, remove, today, uid,
-  type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
+  type Check, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
 } from '@infradesk/model';
 
 export type View = 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
@@ -242,7 +242,7 @@ export function addHistory(targetId: string, text: string) {
   });
 }
 
-export const finishTask = (taskId: string, note: string) => st().update((doc) => completeTask(doc, taskId, st().userName, note));
+export const finishTask = (taskId: string, note: string, result: Check['result']) => st().update((doc) => completeTask(doc, taskId, st().userName, note, { result }));
 
 export const startEmpty = () => {
   st().replaceDoc({ ...emptyDoc(), company: st().doc.company });

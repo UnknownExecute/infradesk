@@ -1,12 +1,13 @@
 import { Download, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { CATEGORY_LABEL, deviceType } from '@infradesk/model';
+import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '@infradesk/model';
 import { addPerson, removeSelection, showDevice, useStore } from '../model/store';
 import type { Cable, Doc, Task } from '@infradesk/model';
+import { EvidenceTab, SecurityTab } from './security';
 import { targetName } from '../panels/dialogs';
 import { tracePortOf } from '../plan/geometry';
-import { Button, daysUntil, dueText, dueTone, formatDate, IconButton } from '../ui/kit';
+import { Button, daysUntil, dueText, dueTone, formatDate, IconButton, Segmented } from '../ui/kit';
 
 export const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
@@ -34,7 +35,7 @@ export const Filter = ({ value, onChange, placeholder }: { value: string; onChan
   </div>
 );
 
-const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
+export const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
   <div className="overflow-x-auto">
     <table className="w-full border-collapse text-sm">
       <thead>
@@ -50,8 +51,8 @@ const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
     </table>
   </div>
 );
-const TD = 'px-3 py-2.5 align-top first:pl-0';
-const TR = 'border-b border-line hover:bg-sunk/70';
+export const TD = 'px-3 py-2.5 align-top first:pl-0';
+export const TR = 'border-b border-line hover:bg-sunk/70';
 
 export function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -68,7 +69,7 @@ const plug = (doc: Doc, p: PortRef | undefined) =>
 const isFixed = (doc: Doc, c: Cable) => [c.a, c.b].some((p) => resolvePort(doc, p)?.def.side === 'rear' && resolvePort(doc, p)?.def.through);
 
 /** Verhindert, dass Tabellenprogramme Zellen als Formel ausführen */
-const csvCell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+export const csvCell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
 
 export function CablesView() {
   const doc = useStore((s) => s.doc);
@@ -244,7 +245,45 @@ export function PeopleView() {
   );
 }
 
+const TABS = [
+  { id: 'dates', label: 'Termine' },
+  { id: 'security', label: 'Sicherheit (ISO 27001)' },
+  { id: 'evidence', label: 'Nachweise' },
+] as const;
+const TAB_INFO: Record<(typeof TABS)[number]['id'], string> = {
+  dates: 'Wartungen für ein Gerät planst du direkt am Gerät, am Schrank oder am Dienst.',
+  security: 'Wiederkehrende Aufgaben, die Audits verlangen und die auch ohne Audit schützen.',
+  evidence: 'Was wann von wem gemacht wurde.',
+};
+
 export function MaintenanceView() {
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('dates');
+  const add = () => {
+    const id = uid('t');
+    useStore.getState().update((d) => void d.tasks.push({ id, title: 'Neue Aufgabe', targetId: COMPANY, due: today(), everyMonths: 0, steps: [] }));
+    if (!useStore.getState().preview) useStore.setState({ taskId: id });
+  };
+  return (
+    <Page
+      title={tab === 'evidence' ? 'Wartungsnachweise' : 'Wartung'}
+      info={TAB_INFO[tab]}
+      tools={
+        <>
+          <Segmented label="Bereich der Wartung" value={tab} onChange={setTab} options={[...TABS]} />
+          {tab === 'dates' && (
+            <Button icon={<Plus size={16} />} onClick={add}>
+              Aufgabe für die Firma
+            </Button>
+          )}
+        </>
+      }
+    >
+      {tab === 'dates' ? <Dates /> : tab === 'security' ? <SecurityTab /> : <EvidenceTab />}
+    </Page>
+  );
+}
+
+function Dates() {
   const doc = useStore((s) => s.doc);
   const tasks = [...doc.tasks].sort((a, b) => a.due.localeCompare(b.due));
   const groups: { title: string; tasks: Task[] }[] = [
@@ -253,11 +292,10 @@ export function MaintenanceView() {
     { title: 'Später', tasks: tasks.filter((t) => daysUntil(t.due) > 14) },
   ].filter((g) => g.tasks.length);
   const log = Object.entries(doc.history)
-    .flatMap(([id, list]) => list.map((h) => ({ ...h, target: id })))
+    .flatMap(([id, list]) => list.map((h) => ({ ...h, targetId: id })))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 30);
   return (
-    <Page title="Wartung" info="Neue Wartungen planst du direkt am Gerät oder Schrank.">
       <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr]">
         <div className="space-y-7">
           {groups.map((g) => (
@@ -295,7 +333,7 @@ export function MaintenanceView() {
             {log.map((h) => (
               <li key={h.id}>
                 <div className="text-soft">
-                  {formatDate(h.date)}, {targetName(doc, h.target)}, {h.by}
+                  {formatDate(h.date)}, {h.target ?? targetName(doc, h.targetId)}, {h.by}
                 </div>
                 <div>{h.text}</div>
               </li>
@@ -304,6 +342,5 @@ export function MaintenanceView() {
           </ol>
         </section>
       </div>
-    </Page>
   );
 }

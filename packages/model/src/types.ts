@@ -104,12 +104,28 @@ export interface DeviceType {
   hint?: string;
 }
 
+/** Nachweis zu einer abgeschlossenen Wartung */
+export interface Check {
+  title: string;
+  result: 'ok' | 'issues';
+  /** Wann sie fällig war */
+  due: string;
+  steps: { text: string; done: boolean }[];
+  template?: string;
+}
+
 export interface HistoryEntry {
   id: string;
   date: string;
   text: string;
   by: string;
+  check?: Check;
+  /** Name des Objekts, sobald es nicht mehr im Plan steht. Der Verlauf bleibt als Nachweis erhalten. */
+  target?: string;
 }
+
+/** Ziel von Wartungen, die die ganze Firma betreffen */
+export const COMPANY = 'company';
 
 export interface Device {
   id: string;
@@ -138,10 +154,12 @@ export interface Cable {
 export interface Task {
   id: string;
   title: string;
-  /** Gerät, Schrank, Möbelstück oder Dienst */
+  /** Gerät, Schrank, Möbelstück, Dienst oder COMPANY */
   targetId: string;
   due: string;
   everyMonths: number;
+  /** Vorlage aus den Sicherheitsaufgaben */
+  template?: string;
   steps: { text: string; done: boolean }[];
 }
 

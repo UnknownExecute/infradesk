@@ -4,7 +4,8 @@ import { completeTask, connectProblem, firstFree, newCable, nextName, remove, to
 import { cableAt, deviceLabel, freeAt, itemOf, portId, resolvePort, roomOf } from './graph';
 import { placeOpening, placeOutlet, snap } from './placement';
 import { PRODUCTS, SERVICE_KINDS } from './services';
-import type { Device, Doc, Item, ItemKind, PortDef, Room, Service } from './types';
+import { SECURITY_TEMPLATES, planSecurity } from './security';
+import { COMPANY, type Device, type Doc, type Item, type ItemKind, type PortDef, type Room, type Service } from './types';
 
 /**
  * Bauanweisungen, mit denen eine KI den Plan verändert. Sie nennt Dinge beim Namen,
@@ -73,9 +74,13 @@ export const Operation = z.discriminatedUnion('op', [
   }).describe('Betriebssystem, VM, Container oder Dienst auf einem Gerät'),
   z.object({ op: z.literal('update_service'), service: ref, name: z.string().optional(), ...serviceFields }),
   z.object({
-    op: z.literal('add_maintenance'), title: z.string(), target: ref.describe('Gerät, Schrank oder Dienst'), due: date,
+    op: z.literal('add_maintenance'), title: z.string(), target: ref.describe('Gerät, Schrank, Dienst oder "company" für die ganze Firma'), due: date,
     every_months: z.number().int().min(0).max(120).describe('0 für einmalig'), steps: z.array(z.string()).optional(),
   }),
+  z.object({
+    op: z.literal('plan_security'),
+    templates: z.array(z.enum(SECURITY_TEMPLATES.map((t) => t.id) as [string, ...string[]])).optional().describe('Weglassen für alle, die noch fehlen'),
+  }).describe('Plant wiederkehrende Sicherheitsaufgaben nach ISO 27001 mit fertigen Checklisten ein, siehe get_security_status'),
   z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person', 'service']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin'),
 ]);
 export type Operation = z.infer<typeof Operation>;
@@ -94,6 +99,8 @@ function pick<T extends { id: string }>(list: T[], wanted: string, what: string,
   return fail(`${what} „${wanted}“ gibt es nicht.${near.length ? ` Ähnlich: ${near.map(name).join(', ')}` : ''}`);
 }
 
+export const WHOLE = 'Ganze Firma';
+
 export const findRoom = (doc: Doc, r: string) => pick(doc.rooms, r, 'Raum', (x) => x.name, (x) => `${x.w} × ${x.h} cm`);
 export const findPerson = (doc: Doc, r: string) => pick(doc.people, r, 'Person', (x) => x.name, (x) => x.role);
 export const findDevice = (doc: Doc, r: string) =>
@@ -106,7 +113,8 @@ export function findItem(doc: Doc, r: string): Item {
 export const findService = (doc: Doc, r: string) =>
   pick(doc.services, r, 'Dienst', (x) => x.name, (x) => `auf ${findDevice(doc, x.deviceId).name}`);
 /** Gerät, Möbel oder Dienst, an dem eine Wartung hängen kann */
-export function findTarget(doc: Doc, r: string): Device | Item | Service {
+export function findTarget(doc: Doc, r: string): Device | Item | Service | { id: string; name: string } {
+  if (r === COMPANY || same(r, WHOLE)) return { id: COMPANY, name: WHOLE };
   try {
     return findDevice(doc, r);
   } catch (e) {
@@ -328,6 +336,11 @@ export function run(doc: Doc, o: Operation): string {
       });
       return `Wartung „${o.title}“ für ${target.name} geplant`;
     }
+    case 'plan_security': {
+      const added = planSecurity(doc, today(), o.templates);
+      if (!added.length) return fail('Diese Sicherheitsaufgaben sind schon eingeplant, oder es gibt kein passendes Gerät.');
+      return `${counted(added.length, 'Sicherheitsaufgabe', 'Sicherheitsaufgaben')} eingeplant: ${[...new Set(added.map((t) => t.title))].join(', ')}`;
+    }
     case 'remove': {
       const found = { room: findRoom, item: findItem, device: findDevice, person: findPerson, service: findService }[o.kind](doc, o.target);
       const before = { devices: doc.devices, services: doc.services, cables: doc.cables.length, tasks: doc.tasks.length };
@@ -379,6 +392,7 @@ export interface MaintenanceNote {
   target?: string;
   note: string;
   stepsDone?: string[];
+  result?: 'ok' | 'issues';
   date?: string;
 }
 
@@ -389,10 +403,11 @@ export function logMaintenance(doc: Doc, entry: MaintenanceNote, by: string): st
   if (entry.task) {
     const task = pick(doc.tasks, entry.task, 'Wartung', (t) => t.title, (t) => findTarget(doc, t.targetId).name);
     const open = task.steps.filter((s) => !s.done && !entry.stepsDone?.some((d) => same(d, s.text)));
-    if (open.length) return fail(`Noch offen: ${open.map((s) => s.text).join(', ')}. Nenne in steps_done nur Schritte, die wirklich erledigt sind.`);
+    if (open.length && entry.result !== 'issues') return fail(`Noch offen: ${open.map((s) => s.text).join(', ')}. Nenne in steps_done nur Schritte, die wirklich erledigt sind, oder melde result "issues".`);
     const { title, targetId } = task;
-    completeTask(doc, task.id, by, entry.note, on);
-    return `Wartung „${title}“ an ${findTarget(doc, targetId).name} abgeschlossen`;
+    task.steps.forEach((s) => (s.done ||= !open.includes(s)));
+    completeTask(doc, task.id, by, entry.note, { date: on, result: entry.result });
+    return `Wartung „${title}“ an ${findTarget(doc, targetId).name} abgeschlossen${entry.result === 'issues' ? ', Folgeaufgabe für den Mangel angelegt' : ''}`;
   }
   if (!entry.target) return fail('Gib eine geplante Wartung oder ein Gerät an.');
   const target = findTarget(doc, entry.target);

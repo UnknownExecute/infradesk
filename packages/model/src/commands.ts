@@ -1,36 +1,39 @@
 import { deviceType } from './catalog';
 import { cableAt, freeAt, resolvePort, splitPort } from './graph';
 import { withChildren } from './services';
-import type { Cable, Doc } from './types';
+import type { Cable, Check, Doc } from './types';
 
 /** Fachliche Änderungen am Plan, gleich für Oberfläche und KI. */
 
 export const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-export const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
+const isoDate = (d: Date) => `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
+export const today = () => isoDate(new Date());
+
+/** Der Verlauf bleibt als Nachweis und merkt sich, wozu er gehörte. */
+const keepHistory = (doc: Doc, gone: { id: string; name: string }[]) => {
+  for (const { id, name } of gone) doc.history[id]?.forEach((h) => (h.target = name));
 };
 
 const dropServices = (doc: Doc, ids: Set<string>) => {
+  keepHistory(doc, doc.services.filter((s) => ids.has(s.id)));
   doc.services = doc.services.filter((s) => !ids.has(s.id));
   for (const s of doc.services) {
     if (!s.dependsOn?.some((id) => ids.has(id))) continue;
     s.dependsOn = s.dependsOn.filter((id) => !ids.has(id));
   }
   doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
-  for (const id of ids) delete doc.history[id];
 };
 
 const dropDevices = (doc: Doc, ids: Set<string>) => {
   const gone = (port: string) => ids.has(splitPort(port)[0]);
+  keepHistory(doc, doc.devices.filter((d) => ids.has(d.id)));
   doc.devices = doc.devices.filter((d) => !ids.has(d.id));
   doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
   dropServices(doc, new Set(doc.services.filter((s) => ids.has(s.deviceId)).map((s) => s.id)));
   doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
   for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
-  for (const id of ids) delete doc.history[id];
 };
 
 export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service';
@@ -39,9 +42,9 @@ export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'pers
 export function remove(doc: Doc, type: Removable, id: string) {
   if (type === 'item') {
     dropDevices(doc, new Set(doc.devices.filter((d) => d.itemId === id).map((d) => d.id)));
+    keepHistory(doc, doc.items.filter((i) => i.id === id));
     doc.items = doc.items.filter((i) => i.id !== id);
     doc.tasks = doc.tasks.filter((t) => t.targetId !== id);
-    delete doc.history[id];
   } else if (type === 'device') dropDevices(doc, new Set([id]));
   else if (type === 'service') dropServices(doc, withChildren(doc, id));
   else if (type === 'cable') doc.cables = doc.cables.filter((c) => c.id !== id);
@@ -104,16 +107,30 @@ export function newCable(doc: Doc, a: string, b: string, color: string): Cable {
 export function addMonths(date: string, months: number) {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];
   const last = new Date(y, m - 1 + months + 1, 0).getDate();
-  const n = new Date(y, m - 1 + months, Math.min(d, last));
-  return `${n.getFullYear()}-${`${n.getMonth() + 1}`.padStart(2, '0')}-${`${n.getDate()}`.padStart(2, '0')}`;
+  return isoDate(new Date(y, m - 1 + months, Math.min(d, last)));
 }
 
-/** Schließt eine Wartung ab: Eintrag im Verlauf und nächster Termin. */
-export function completeTask(doc: Doc, taskId: string, by: string, note: string, date = today()) {
+/** Tage, bis ein Mangel behoben sein soll */
+const FIX_WITHIN = 14;
+
+/**
+ * Schließt eine Wartung ab: Eintrag im Verlauf und nächster Termin.
+ * Bei Mängeln entsteht eine Folgeaufgabe, damit sie nicht liegen bleiben.
+ */
+export function completeTask(doc: Doc, taskId: string, by: string, note: string, { date = today(), result = 'ok' as Check['result'] } = {}) {
   const t = doc.tasks.find((x) => x.id === taskId)!;
-  (doc.history[t.targetId] ??= []).unshift({ id: uid('h'), date, text: note.trim() ? `${t.title}: ${note.trim()}` : t.title, by });
+  const text = note.trim();
+  (doc.history[t.targetId] ??= []).unshift({
+    id: uid('h'), date, by, text: text ? `${t.title}: ${text}` : t.title,
+    check: { title: t.title, result, due: t.due, steps: structuredClone(t.steps), ...(t.template && { template: t.template }) },
+  });
   if (t.everyMonths > 0) {
     t.due = addMonths(date, t.everyMonths);
     t.steps.forEach((s) => (s.done = false));
   } else doc.tasks = doc.tasks.filter((x) => x.id !== taskId);
+  if (result === 'issues') {
+    const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+    const title = t.title.startsWith('Mangel beheben') ? t.title : `Mangel beheben: ${t.title}`;
+    doc.tasks.push({ id: uid('t'), title: title.slice(0, 200), targetId: t.targetId, due: isoDate(new Date(y, m - 1, d + FIX_WITHIN)), everyMonths: 0, steps: [{ text: text.slice(0, 500), done: false }] });
+  }
 }

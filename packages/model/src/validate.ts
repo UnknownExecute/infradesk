@@ -3,13 +3,14 @@ import { DEVICE_TYPES, deviceType } from './catalog';
 import type { Data, Kind } from './entities';
 import { resolvePort, splitPort } from './graph';
 import { SERVICE_KINDS, withChildren } from './services';
-import type { Doc } from './types';
+import { COMPANY, type Doc } from './types';
 
 const id = z.string().min(1).max(120);
 const name = z.string().max(200);
 const text = z.string().max(5000);
 const num = z.number().min(-1e6).max(1e6);
 const date = z.string().regex(/^\d{4,6}-\d{2}-\d{2}$/);
+const steps = z.array(z.object({ text: z.string().max(500), done: z.boolean() })).max(200);
 const typeIds = new Set(DEVICE_TYPES.map((t) => t.id));
 
 const schemas = {
@@ -46,10 +47,12 @@ const schemas = {
     ownerId: id.optional(), backup: name.optional(), dependsOn: z.array(id).max(100).optional(), note: text.optional(),
   }),
   task: z.object({
-    id, title: name, targetId: id, due: date, everyMonths: z.number().int().min(0).max(1200),
-    steps: z.array(z.object({ text: z.string().max(500), done: z.boolean() })).max(200),
+    id, title: name, targetId: id, due: date, everyMonths: z.number().int().min(0).max(1200), template: name.optional(), steps,
   }),
-  history: z.object({ id, date, text, by: name, targetId: id }),
+  history: z.object({
+    id, date, text, by: name, targetId: id, target: name.optional(),
+    check: z.object({ title: name, result: z.enum(['ok', 'issues']), due: date, steps, template: name.optional() }).optional(),
+  }),
   vlan: z.object({ vlan: z.number().int().min(0).max(4094) }),
 } satisfies Record<Kind, z.ZodType<Data>>;
 
@@ -119,7 +122,7 @@ export function docProblems(doc: Doc): string[] {
   }
 
   for (const t of doc.tasks)
-    if (!items.has(t.targetId) && !devices.has(t.targetId) && !services.has(t.targetId)) out.push(`${t.title}: Das Ziel der Wartung gibt es nicht.`);
+    if (!items.has(t.targetId) && !devices.has(t.targetId) && !services.has(t.targetId) && t.targetId !== COMPANY) out.push(`${t.title}: Das Ziel der Wartung gibt es nicht.`);
   for (const port of Object.keys(doc.vlans))
     if (!devices.has(splitPort(port)[0])) out.push('Ein VLAN gehört zu einem Gerät, das es nicht gibt.');
   return out;
