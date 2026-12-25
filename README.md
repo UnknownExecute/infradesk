@@ -2,7 +2,7 @@
 
 Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung. Für mehrere Kunden, deren Daten in der Datenbank streng getrennt sind.
 
-InfraDesk läuft lokal auf einem Computer und antwortet nur diesem Computer.
+InfraDesk läuft lokal auf einem Computer und antwortet nur diesem Computer. Für mehrere Leute gibt es ein [Paket für einen Server](server/README.md).
 
 ## Starten
 
@@ -21,6 +21,7 @@ Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite)
 | --- | --- |
 | `PORT` | Port des Dienstes, sonst 5190 |
 | `INFRADESK_DATA` | anderer Ordner für die Datenbank |
+| `INFRADESK_URL`, `INFRADESK_HOST` | nur für den Betrieb auf einem Server |
 | `DATABASE_URL` | PostgreSQL-Server (ab 16) statt der eingebetteten Datenbank. Der Benutzer braucht das Recht `CREATEROLE`. |
 
 ## Anmeldung und Rechte
@@ -30,9 +31,10 @@ Ohne Anmeldung arbeitet jeder an diesem Computer mit allen Daten. Im Menü oben 
 - Unter „Benutzer und Rechte“ legst du Benutzer an und bestimmst je Kunde „ansehen“ oder „bearbeiten“. Kunden ohne Recht sieht der Benutzer nicht. Kunden, Benutzer, KI-Zugriff und Netzwerkscans verwalten nur Administratoren.
 - Neue Benutzer wählen ihr Passwort über einen Link, der einmal und sieben Tage gilt.
 - Nach 12 Stunden ohne Nutzung oder nach 14 Tagen ist eine neue Anmeldung nötig. Fünf falsche Passwörter führen zu einer Wartezeit.
+- Unter „Dein Konto“ richtet jeder einen zweiten Faktor mit einer Authenticator-App ein. Auf einem Server ist er Pflicht.
 - Anmeldungen und geänderte Rechte stehen im Zugriffsprotokoll.
 
-Hat der einzige Administrator sein Passwort vergessen: InfraDesk beenden, im Ordner von InfraDesk `npx pnpm@10.28.0 reset-password <Anmeldename>` ausführen und nach dem Start den angezeigten Link öffnen.
+Kommt der einzige Administrator nicht mehr hinein: InfraDesk beenden, im Ordner von InfraDesk `npx pnpm@10.28.0 reset-password <Anmeldename>` ausführen und nach dem Start den angezeigten Link öffnen. Das entfernt auch seinen zweiten Faktor.
 
 ## Kabel stecken
 
@@ -89,7 +91,7 @@ Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positione
 
 ## Geplant
 
-Anbindungen wie Omada und Proxmox. Für den Betrieb auf einem Server kommen Docker, HTTPS und ein zweiter Faktor bei der Anmeldung dazu.
+Anbindungen wie Omada und Proxmox.
 
 ## Tasten
 

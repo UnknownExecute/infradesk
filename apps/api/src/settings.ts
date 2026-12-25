@@ -2,7 +2,8 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { Db } from './db';
 
-export const HOST = '127.0.0.1';
+/** Im Container lauscht der Dienst auf allen Adressen, nach außen steht der Webserver davor. */
+export const HOST = process.env.INFRADESK_HOST ?? '127.0.0.1';
 export const port = Number(process.env.PORT ?? 5190);
 export const root = resolve(import.meta.dirname, '../../..');
 

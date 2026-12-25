@@ -3,8 +3,8 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { AuthService, type Role, type User } from './auth.service';
 
-/** Wer eine Adresse aufrufen darf. 'view' und 'edit' gelten für den Kunden in der Adresse. */
-export type Access = 'public' | 'user' | 'view' | 'edit' | 'admin';
+/** Wer eine Adresse aufrufen darf. 'signed-in' geht auch vor dem Einrichten des zweiten Faktors. 'view' und 'edit' gelten für den Kunden in der Adresse. */
+export type Access = 'public' | 'signed-in' | 'user' | 'view' | 'edit' | 'admin';
 type Checked = Request & { user?: User; role?: Role };
 
 const NEED = 'need';
@@ -13,9 +13,12 @@ const request = (context: ExecutionContext) => context.switchToHttp().getRequest
 export const Me = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).user);
 export const MyRole = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).role);
 
-export const COOKIE = 'infradesk';
-export const sessionToken = (req: Request) =>
-  req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+/** Mit `__Host-` nimmt der Browser das Cookie nur über HTTPS und nur von genau dieser Adresse an. */
+export const cookieName = (server: boolean) => (server ? '__Host-infradesk' : 'infradesk');
+export function sessionToken(req: Request, server: boolean) {
+  const start = `${cookieName(server)}=`;
+  return req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(start))?.slice(start.length);
+}
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -32,13 +35,15 @@ export class AccessGuard implements CanActivate {
     if (!need) throw new ForbiddenException('Diese Adresse ist gesperrt.');
     const req = request(context);
     // Die laufende Abfrage eines offenen Fensters hält die Anmeldung nicht am Leben
-    const user = await this.auth.bySession(sessionToken(req), !req.path.endsWith('/version'));
+    const user = await this.auth.bySession(sessionToken(req, this.auth.config.server), !req.path.endsWith('/version'));
     req.user = user;
     if (need === 'public') return true;
     if (!user) {
       if (await this.auth.active()) throw new UnauthorizedException('Bitte melde dich an.');
       throw new BadRequestException('Bitte zuerst deinen Namen eintragen.');
     }
+    if (need === 'signed-in') return true;
+    if (!this.auth.complete(user)) throw new ForbiddenException('Bitte zuerst den zweiten Faktor einrichten.');
     if (need === 'user') return true;
     if (need === 'admin') {
       if (!user.admin) throw new ForbiddenException('Das darf nur ein Administrator.');

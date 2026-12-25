@@ -46,7 +46,7 @@ function TenantFields({ name, onName, template, onTemplate }: { name: string; on
 }
 
 /** Erster Start: eigener Name und erster Kunde */
-export function Setup({ userName }: { userName?: string }) {
+export function Setup({ userName, server }: { userName?: string; server: boolean }) {
   const client = useQueryClient();
   const [me, setMe] = useState(userName ?? '');
   const [name, setName] = useState('');
@@ -70,7 +70,7 @@ export function Setup({ userName }: { userName?: string }) {
       >
         <div>
           <h1 className="text-2xl font-bold [font-stretch:88%]">InfraDesk einrichten</h1>
-          <p className="mt-1 text-soft">Alles bleibt auf diesem Computer.</p>
+          <p className="mt-1 text-soft">{server ? 'Leg den ersten Kunden an.' : 'Alles bleibt auf diesem Computer.'}</p>
         </div>
         <Field label="Dein Name (steht im Protokoll)">
           <input autoFocus required maxLength={200} className="field" value={me} onChange={(e) => setMe(e.target.value)} />

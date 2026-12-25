@@ -1,0 +1,60 @@
+name: infradesk
+
+services:
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN fehlt in der Datei .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on: [app]
+
+  app:
+    build: ..
+    restart: unless-stopped
+    environment:
+      INFRADESK_URL: https://${DOMAIN}
+      DATABASE_URL: postgres://infradesk:${DB_PASSWORD:?DB_PASSWORD fehlt in der Datei .env}@db:5432/infradesk
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: infradesk
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: infradesk
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -U, infradesk, -h, 127.0.0.1]
+      interval: 5s
+      retries: 20
+
+  backup:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    entrypoint: [sh, /backup.sh]
+    environment:
+      PGHOST: db
+      PGUSER: infradesk
+      PGDATABASE: infradesk
+      PGPASSWORD: ${DB_PASSWORD}
+      KEEP_DAYS: ${KEEP_DAYS:-30}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./sicherungen:/sicherungen
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  certificates:
+  database:

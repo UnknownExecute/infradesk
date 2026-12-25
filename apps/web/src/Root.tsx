@@ -4,11 +4,12 @@ import { stateQuery, useSession, type Tenant } from './api';
 import { App } from './App';
 import { useStore } from './model/store';
 import { openTenant, useSync } from './model/sync';
-import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, NoTenants } from './panels/access';
+import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, SecondFactorScreen, NoTenants } from './panels/access';
 import { Setup } from './panels/tenants';
 import { Button } from './ui/kit';
 import { useTheme } from './ui/useTheme';
 
+const here = () => ['localhost', '127.0.0.1'].includes(location.hostname);
 const LAST = 'infradesk.tenant';
 
 function lastTenant(tenants: Tenant[]) {
@@ -28,7 +29,7 @@ export function Root() {
   const [failed, setFailed] = useState(false);
   const expired = useSession((s) => s.expired);
   const [invite] = useState(inviteToken);
-  const first = !invite && data?.user && !tenantId ? lastTenant(data.tenants)?.id : undefined;
+  const first = !invite && data?.user && !data.setup && !tenantId ? lastTenant(data.tenants)?.id : undefined;
 
   useEffect(() => {
     if (!data?.user) return;
@@ -67,7 +68,7 @@ export function Root() {
       <main className="grid h-full place-items-center p-6">
         <div className="max-w-md rounded-2xl bg-panel p-7">
           <h1 className="mb-2 text-xl font-bold">InfraDesk ist nicht erreichbar</h1>
-          <p className="mb-5 text-soft">Starte InfraDesk auf diesem Computer und lass das schwarze Fenster offen. Danach geht es hier weiter.</p>
+          <p className="mb-5 text-soft">{here() ? 'Starte InfraDesk auf diesem Computer und lass das schwarze Fenster offen. Danach geht es hier weiter.' : 'Prüfe deine Internetverbindung und versuche es noch einmal.'}</p>
           <Button variant="solid" disabled={isFetching} onClick={() => (setFailed(false), void refetch())}>
             Erneut versuchen
           </Button>
@@ -75,7 +76,8 @@ export function Root() {
       </main>
     );
   if (data?.login && !data.user) return <LoginScreen />;
+  if (data?.setup) return <SecondFactorScreen />;
   if (data?.user && !data.user.admin && !data.tenants.length) return <NoTenants name={data.user.name} />;
-  if (data && (!data.user || !data.tenants.length)) return <Setup userName={data.user?.name} />;
+  if (data && (!data.user || !data.tenants.length)) return <Setup userName={data.user?.name} server={data.server} />;
   return null;
 }

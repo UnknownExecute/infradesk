@@ -9,6 +9,7 @@ import { ApiController } from '../src/api.controller';
 import { createApp } from '../src/app';
 import { AuthController } from '../src/auth.controller';
 import { Db } from '../src/db';
+import { base32, codeAt, stepNow } from '../src/totp';
 import { openTestDb } from './database';
 
 let db: Db;
@@ -70,7 +71,7 @@ describe('Anmeldung einrichten', () => {
     expect(set).toMatch(/HttpOnly/i);
     expect(set).toMatch(/SameSite=Strict/i);
     expect((await admin.call('GET', '/state')).body).toMatchObject({ login: true, user: { name: 'Dominik', admin: true } });
-    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, user: null, tenants: [] });
+    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, server: false, setup: false, user: null, tenants: [] });
     expect((await new Browser().call('POST', '/auth/enable', { login: 'boese', password: SECRET })).status).not.toBe(200);
     expect((await new Browser().call('PUT', '/me', { name: 'Böse' })).status).toBe(401);
   });
@@ -181,6 +182,44 @@ describe('Anmelden', () => {
     expect((await browser.call('POST', '/auth/password', { current: SECRET, next: `${SECRET}!` })).status).toBe(200);
     expect((await browser.call('GET', '/ai-keys')).status).toBe(200);
     expect((await other.call('GET', '/ai-keys')).status).toBe(401);
+  });
+});
+
+describe('Zweiter Faktor', () => {
+  it('ist freiwillig, gilt nach einem richtigen Code und lässt sich mit Passwort entfernen', async () => {
+    const { id, browser, token } = await invite('faktor');
+    expect(token).toBeTruthy();
+    const { secret, uri } = (await browser.call('POST', '/auth/second/start', {})).body;
+    expect(uri).toContain('otpauth://totp/InfraDesk%3Afaktor');
+    expect((await browser.call('POST', '/auth/second/finish', { code: '000' })).status).toBe(422);
+    // Solange er nicht bestätigt ist, geht die Anmeldung wie bisher
+    expect((await new Browser().login('faktor')).body).toEqual({});
+    const { codes } = (await browser.call('POST', '/auth/second/finish', { code: codeAt(secret, stepNow()) })).body;
+    expect(codes).toHaveLength(8);
+
+    const b = new Browser();
+    const login = (code?: string) => b.call('POST', '/auth/login', { login: 'faktor', password: SECRET, code });
+    expect((await login()).body).toEqual({ code: true });
+    expect(b.cookie).toBe('');
+    // Der beim Einrichten benutzte Code gilt nicht noch einmal
+    expect((await login(codeAt(secret, stepNow()))).status).toBe(401);
+    expect((await login(codeAt(secret, stepNow() + 1))).status).toBe(200);
+    expect((await login(codes[0].toUpperCase())).status).toBe(200);
+    expect((await login(codes[0])).status).toBe(401);
+
+    // Ein Link für ein neues Passwort umgeht ihn nicht
+    const link = (await admin.call('POST', `/users/${id}/invite`)).body.token;
+    const other = new Browser();
+    expect((await other.call('POST', '/auth/accept', { token: link, password: SECRET })).status).toBe(200);
+    expect(other.cookie).toBe('');
+    expect((await login(codes[1])).status).toBe(200);
+    expect((await b.call('POST', '/auth/second/start', {})).status).toBe(422);
+    expect((await b.call('POST', '/auth/second/remove', { password: SECRET })).status).toBe(200);
+    expect((await new Browser().login('faktor')).body).toEqual({});
+  });
+  it('erzeugt dieselben Codes wie RFC 6238', () => {
+    const secret = base32(Buffer.from('12345678901234567890'));
+    for (const [time, code] of [[59, '287082'], [1111111109, '081804'], [1234567890, '005924'], [20000000000, '353130']] as const) expect(codeAt(secret, stepNow(time * 1000))).toBe(code);
   });
 });
 

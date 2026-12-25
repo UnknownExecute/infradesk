@@ -1,0 +1,57 @@
+# InfraDesk auf einem Server
+
+Diese Anleitung richtet InfraDesk mit PostgreSQL, HTTPS und täglicher Sicherung ein. Alle Befehle laufen auf dem Server im Ordner `server`.
+
+## Was du brauchst
+
+- Linux-Server mit Docker und dem Compose-Plugin, als Richtwert 2 Kerne, 4 GB Arbeitsspeicher und 40 GB Platz
+- Eine Domain oder Subdomain, deren DNS-Eintrag auf den Server zeigt
+- Ports 80 und 443 offen. SSH am besten nur mit Schlüssel und nur aus eurem Netz.
+
+## Einrichten
+
+1. Den ganzen Ordner von InfraDesk auf den Server kopieren, ohne `node_modules` und ohne `data`.
+2. Einstellungen anlegen: `cp .env.example .env`, dann Domain und ein Datenbankpasswort eintragen. Danach `chmod 600 .env`.
+3. Starten: `docker compose up -d --build`. Das HTTPS-Zertifikat holt sich der Webserver selbst.
+4. Den ersten Administrator anlegen, mit Anmeldename und Name:
+
+   ```
+   docker compose exec app node --import tsx src/reset-password.ts dominik "Dominik"
+   ```
+
+   Den angezeigten Link öffnen, Passwort wählen und die Authenticator-App verbinden. Der zweite Faktor ist auf dem Server für alle Pflicht.
+
+## Daten vom PC mitnehmen
+
+Auf dem PC je Kunde im Menü „Als Datei sichern“, auf dem Server den Kunden anlegen und „Sicherung laden“. Der Plan kommt vollständig mit, das Protokoll der bisherigen Änderungen und die Benutzer nicht.
+
+## Sicherung
+
+Jeden Tag entsteht eine Datei im Ordner `sicherungen`, ältere als `KEEP_DAYS` Tage werden gelöscht. **Kopiere den Ordner täglich an einen zweiten Ort**, zum Beispiel auf ein NAS, das die Dateien per SSH abholt. Lesen darf sie nur `root`. Sonst sind bei einem Ausfall des Servers auch die Sicherungen weg. Die Dateien enthalten alle Kundendaten und gehören verschlüsselt aufbewahrt.
+
+- Sofort sichern: `docker compose exec backup sh /backup.sh once`
+- Ob es klappt, steht in: `docker compose logs backup`
+
+Zurückspielen ersetzt alle Daten auf dem Server:
+
+```
+docker compose stop app
+docker compose exec backup sh -c 'pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error --dbname=infradesk /sicherungen/DATEI.dump'
+docker compose start app
+```
+
+Auf einem neuen Server vorher einmal wie oben einrichten und starten. Probiere das Zurückspielen mindestens einmal im Jahr aus und trage es in InfraDesk als Nachweis ein.
+
+## Aktualisieren
+
+Vorher sofort sichern. Dann die neuen Dateien über die alten kopieren, `.env` und `sicherungen` bleiben. Danach `docker compose build --pull`, `docker compose pull --ignore-buildable` und `docker compose up -d`. Das auch ohne neue Version etwa monatlich machen, damit Webserver, Datenbank und Node.js Sicherheitsupdates bekommen.
+
+## Wenn etwas nicht geht
+
+- Meldungen ansehen: `docker compose logs app web`
+- Kein Zertifikat: Zeigt die Domain auf den Server, und sind Port 80 und 443 offen?
+- Administrator ausgesperrt: Befehl aus Schritt 4 mit dem vorhandenen Anmeldenamen. Er entfernt auch den zweiten Faktor dieses Benutzers.
+
+## Was auf dem Server anders ist
+
+Netzwerkscan und „Erreichbarkeit prüfen“ sind aus, weil der Server nicht im Netz des Kunden steht.

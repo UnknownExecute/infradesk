@@ -1,5 +1,6 @@
 import { ConflictException, Inject, Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { PORT_NAMES, isPrivateIp, networkHosts, type FoundHost } from '@infradesk/model';
+import { Config } from './config';
 import { Db } from './db';
 import { ownNetworks, pool, type Network } from './network';
 import { PlansService } from './plans.service';
@@ -27,6 +28,7 @@ export class ScanService {
     @Inject(Db) private readonly db: Db,
     @Inject(NETWORK) private readonly net: Network,
     @Inject(PlansService) private readonly plans: PlansService,
+    @Inject(Config) private readonly config: Config,
   ) {}
 
   status(tenantId: string) {
@@ -40,13 +42,15 @@ export class ScanService {
       return {
         running: job && { network: job.network, done: job.done, total: job.total },
         last: last ?? null,
-        networks: ownNetworks(),
+        server: this.config.server,
+        networks: this.config.server ? [] : ownNetworks(),
         hosts: hosts.map((h) => ({ ...h, mac: h.mac ?? undefined, name: h.name ?? undefined })),
       };
     });
   }
 
   async start(tenantId: string, network: string) {
+    this.onlyLocal();
     const list = networkHosts(network);
     if (typeof list === 'string') throw new UnprocessableEntityException(list);
     if (this.job) throw new ConflictException('Es läuft schon ein Scan.');
@@ -83,11 +87,17 @@ export class ScanService {
 
   /** Welche Dienste mit IP-Adresse und Port gerade antworten */
   async services(tenantId: string): Promise<Record<string, boolean>> {
+    this.onlyLocal();
     const { doc } = await this.plans.plan(tenantId);
     const list = doc.services.filter((s) => s.port && s.ip && isPrivateIp(s.ip));
     const out: Record<string, boolean> = {};
     await pool(list, HOSTS_AT_ONCE, async (s) => void (out[s.id] = (await this.net.port(s.ip!.trim(), s.port!, 2000)) === 'open'));
     return out;
+  }
+
+  /** Ein Server im Internet steht nicht im Netz des Kunden und soll sein eigenes nicht ausforschen. */
+  private onlyLocal() {
+    if (this.config.server) throw new ConflictException('Das geht nur, wenn InfraDesk auf einem Computer im Netz des Kunden läuft.');
   }
 
   private async run(job: Job, list: string[]) {

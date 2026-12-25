@@ -46,7 +46,11 @@ export interface Proposal {
 export interface AppState {
   /** Die Anmeldung ist eingerichtet */
   login: boolean;
-  user: { id: string; name: string; login: string | null; admin: boolean } | null;
+  /** Läuft auf einem Server statt auf diesem Computer */
+  server: boolean;
+  /** Der zweite Faktor muss noch eingerichtet werden */
+  setup: boolean;
+  user: { id: string; name: string; login: string | null; admin: boolean; second: boolean } | null;
   tenants: Tenant[];
 }
 export const stateQuery = { queryKey: ['state'], queryFn: () => api<AppState>('GET', '/state') };

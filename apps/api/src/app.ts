@@ -8,6 +8,7 @@ import { ApiController } from './api.controller';
 import { AuthController } from './auth.controller';
 import { AccessGuard } from './auth.guard';
 import { AuthService } from './auth.service';
+import { Config } from './config';
 import { Db } from './db';
 import { mcpHandler } from './mcp';
 import { PlansService } from './plans.service';
@@ -17,11 +18,11 @@ import { SupportService } from './support.service';
 
 @Module({})
 class AppModule {
-  static with(db: Db, network: Network): DynamicModule {
+  static with(db: Db, network: Network, config: Config): DynamicModule {
     return {
       module: AppModule,
       controllers: [ApiController, AuthController],
-      providers: [AuthService, PlansService, SupportService, ScanService, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: APP_GUARD, useClass: AccessGuard }],
+      providers: [AuthService, PlansService, SupportService, ScanService, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }
@@ -30,18 +31,46 @@ const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 const isLocal = (url: string) => URL.canParse(url) && LOCAL.has(new URL(url).hostname);
 
 /**
- * Bis InfraDesk auf einem Server läuft, antwortet der Dienst nur diesem Computer. Die Prüfung von Host und
- * Origin verhindert, dass eine fremde Website im Browser über einen Umweg auf die Daten zugreift.
+ * Ohne Server antwortet der Dienst nur diesem Computer, sonst nur unter der eingestellten Adresse. Die Prüfung von
+ * Host und Origin verhindert, dass eine fremde Website im Browser über einen Umweg auf die Daten zugreift.
  */
-function localOnly(req: Request, res: Response, next: NextFunction) {
-  const origin = req.headers.origin;
-  if (isLocal(`http://${req.headers.host}`) && (!origin || isLocal(origin))) return next();
-  res.status(403).json({ message: 'InfraDesk ist nur von diesem Computer aus erreichbar.' });
-}
+const onlyKnown = ({ url }: Config) => (req: Request, res: Response, next: NextFunction) => {
+  const { host, origin } = req.headers;
+  // Die Prüfung im Container fragt über localhost
+  if ((host === url?.host || isLocal(`http://${host}`)) && (!origin || (url ? origin === url.origin : isLocal(origin)))) return next();
+  res.status(403).json({ message: url ? `InfraDesk ist nur unter ${url.origin} erreichbar.` : 'InfraDesk ist nur von diesem Computer aus erreichbar.' });
+};
 
-export async function createApp(db: Db, webDir?: string, network = realNetwork) {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network), { logger: ['error', 'warn'], bodyParser: false });
-  app.use(localOnly);
+const POLICY = [
+  "default-src 'self'",
+  "img-src 'self' data: https://tile.openstreetmap.org",
+  "connect-src 'self' https://nominatim.openstreetmap.org",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const headers = ({ server }: Config) => (_: Request, res: Response, next: NextFunction) => {
+  res.set({
+    'Content-Security-Policy': POLICY,
+    'X-Content-Type-Options': 'nosniff',
+    // OpenStreetMap verlangt die Angabe, von welcher Seite die Karte geladen wird
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    ...(server && { 'Strict-Transport-Security': 'max-age=31536000' }),
+  });
+  next();
+};
+
+export async function createApp(db: Db, webDir?: string, network = realNetwork, config = new Config()) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network, config), { logger: ['error', 'warn'], bodyParser: false });
+  // Davor steht genau ein Webserver, der die echte Adresse des Besuchers nennt
+  if (config.server) app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(headers(config), onlyKnown(config));
+  app.use('/api', (_: Request, res: Response, next: NextFunction) => (res.set('Cache-Control', 'no-store'), next()));
   app.useBodyParser('json', { limit: '20mb' });
   app.use('/mcp', mcpHandler(app.get(AuthService), app.get(PlansService), app.get(SupportService), app.get(ScanService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);

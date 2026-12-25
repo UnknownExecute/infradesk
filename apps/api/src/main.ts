@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { createApp } from './app';
+import { Config } from './config';
 import { HOST, isFree, openData, port, root } from './settings';
 
 if (!(await isFree(HOST, port))) {
@@ -8,10 +9,15 @@ if (!(await isFree(HOST, port))) {
   process.exit(1);
 }
 
+const config = Config.from();
+if (HOST !== '127.0.0.1' && !config.server) {
+  console.error('INFRADESK_HOST braucht auch INFRADESK_URL, sonst wären die Daten ohne Anmeldung erreichbar.');
+  process.exit(1);
+}
 const { db, where } = await openData();
-const app = await createApp(db, resolve(root, 'apps/web/dist'));
+const app = await createApp(db, resolve(root, 'apps/web/dist'), undefined, config);
 await app.listen(port, HOST);
-console.log(`InfraDesk läuft: http://localhost:${port}`);
+console.log(`InfraDesk läuft: ${config.url?.origin ?? `http://localhost:${port}`}`);
 console.log(`Datenbank: ${where}`);
 // Setzt nur "InfraDesk starten.cmd"
 if (process.env.INFRADESK_OPEN && process.platform === 'win32')

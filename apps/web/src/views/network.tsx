@@ -12,6 +12,8 @@ import { Button, Dialog, Field } from '../ui/kit';
 import { Table, TD, TR } from './tables';
 
 interface ScanState {
+  /** Läuft auf einem Server und kann deshalb nicht scannen */
+  server: boolean;
   running?: { network: string; done: number; total: number };
   last: { network: string; at: string; error: string | null } | null;
   networks: string[];
@@ -166,7 +168,9 @@ export function NetworkTab() {
   const hidden = data.hosts.filter((h) => h.ignored).length;
   return (
     <>
-      {admin ? (
+      {data.server ? (
+        <p className="mb-4 text-soft">Scannen geht nur, wenn InfraDesk auf einem Computer im Netz des Kunden läuft.</p>
+      ) : admin ? (
         <form
           className="mb-6 flex flex-wrap items-end gap-3 rounded-xl bg-sunk p-4"
           onSubmit={(e) => {

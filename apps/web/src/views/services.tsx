@@ -5,7 +5,7 @@ import {
   PRODUCTS, SERVICE_KINDS, SERVICE_LABEL, deviceType, roomOf, itemOf, serviceSoftware, serviceTree, support, today, uid, withChildren,
   type Cycle, type Device, type Doc, type Service, type Support,
 } from '@infradesk/model';
-import { api } from '../api';
+import { api, stateQuery } from '../api';
 import { locked, removeSelection, showDevice, useStore } from '../model/store';
 import { flush, useSync } from '../model/sync';
 import { Tasks } from '../panels/Inspector';
@@ -80,6 +80,7 @@ export function ServiceList({ deviceId, compact, reachable }: { deviceId: string
 
 export function ServicesView() {
   const admin = useStore((s) => s.admin);
+  const server = useQuery({ ...stateQuery, refetchOnWindowFocus: false }).data?.server;
   const doc = useStore((s) => s.doc);
   const [q, setQ] = useState('');
   const supportOf = useSupport();
@@ -104,7 +105,7 @@ export function ServicesView() {
   return (
     <Page title="Dienste" info={info.filter(Boolean).join(', ')} tools={
         <>
-          {admin && (
+          {admin && !server && (
             <Button icon={<Activity size={16} />} disabled={check.isPending} onClick={() => check.mutate()}>
               {check.isPending ? 'Wird geprüft' : 'Erreichbarkeit prüfen'}
             </Button>

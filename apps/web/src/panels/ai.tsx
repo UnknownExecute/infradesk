@@ -36,7 +36,7 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
   const admin = useStore((s) => s.admin);
   const login = !!state.data?.login;
   const [key, setKey] = useState<string>();
-  const setup = useQuery({ queryKey: ['ai-setup'], queryFn: () => api<{ script: string }>('GET', '/ai-setup'), staleTime: Infinity });
+  const setup = useQuery({ queryKey: ['ai-setup'], queryFn: () => api<{ script: string | null }>('GET', '/ai-setup'), staleTime: Infinity });
   const access = state.data?.tenants.find((t) => t.id === tenantId)?.ai ?? 'off';
   const save = useMutation({
     mutationFn: (ai: AiAccess) => api<Tenant>('PUT', `/tenants/${tenantId}/ai`, { ai }),
@@ -77,7 +77,16 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
                   <p className="text-sm">
                     <b>Claude Desktop:</b> Einstellungen, Entwickler, „Config bearbeiten“. Diesen Block eintragen, bei bereits vorhandenen „mcpServers“ nur den Teil „infradesk“. Danach Claude Desktop neu starten.
                   </p>
-                  <CopyBlock label="Block" text={JSON.stringify({ mcpServers: { infradesk: { command: 'node', args: [setup.data.script, `${location.origin}/mcp`], ...(key && { env: { INFRADESK_KEY: key } }) } } }, null, 2)} />
+                  {!setup.data.script && (
+                    <p className="text-sm">
+                      Vorher{' '}
+                      <a className="font-medium underline underline-offset-4" href="/api/mcp-stdio.mjs" download>
+                        dieses Verbindungsprogramm
+                      </a>{' '}
+                      speichern und seinen Pfad unten einsetzen. Es braucht Node.js.
+                    </p>
+                  )}
+                  <CopyBlock label="Block" text={JSON.stringify({ mcpServers: { infradesk: { command: 'node', args: [setup.data.script ?? 'C:\\Pfad\\zu\\mcp-stdio.mjs', `${location.origin}/mcp`], ...(key && { env: { INFRADESK_KEY: key } }) } } }, null, 2)} />
                 </div>
                 <div className="space-y-1.5">
                   <p className="text-sm">
@@ -87,7 +96,7 @@ export function AiDialog({ onClose }: { onClose: () => void }) {
                 </div>
               </>
             )}
-            <p className="text-sm text-soft">InfraDesk muss laufen, während die KI damit arbeitet. Zum Ausprobieren: „Welche Wartungen sind bei {company} überfällig?“</p>
+            <p className="text-sm text-soft">{setup.data.script && 'InfraDesk muss laufen, während die KI damit arbeitet. '}Zum Ausprobieren: „Welche Wartungen sind bei {company} überfällig?“</p>
           </div>
         )}
       </div>

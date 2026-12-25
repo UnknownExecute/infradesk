@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { KINDS } from '@infradesk/model';
 import { z } from 'zod';
 import { parse, title } from './parse';
@@ -29,6 +30,8 @@ const Changes = z.object({
     .max(50_000)
     .refine((list) => new Set(list.map((c) => `${c.kind}/${c.id}`)).size === list.length, 'Jedes Objekt darf nur einmal vorkommen.'),
 });
+
+const SCRIPT = new URL('../mcp-stdio.mjs', import.meta.url);
 
 @Controller('api')
 export class ApiController {
@@ -81,7 +84,16 @@ export class ApiController {
   @Get('ai-setup')
   @Need('user')
   aiSetup() {
-    return { script: fileURLToPath(new URL('../mcp-stdio.mjs', import.meta.url)) };
+    return { script: this.auth.config.server ? null : fileURLToPath(SCRIPT) };
+  }
+
+  /** Auf einem Server gibt es das Verbindungsprogramm für Claude Desktop zum Herunterladen. */
+  @Get('mcp-stdio.mjs')
+  @Need('user')
+  @Header('Content-Type', 'text/javascript; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="mcp-stdio.mjs"')
+  script() {
+    return readFile(SCRIPT, 'utf8');
   }
 
   @Put('tenants/:id/ai')

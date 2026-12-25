@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus } from 'lucide-react';
+import { encode } from 'uqr';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, stateQuery, useSession, type Role } from '../api';
 import { useStore } from '../model/store';
@@ -47,15 +48,51 @@ function NewPassword({ value, onChange }: { value: [string, string]; onChange: (
 }
 const fits = ([a, b]: [string, string]) => a.length >= 12 && a === b;
 
+/** Schickt Anmeldename und Passwort, bei Bedarf danach den Code aus der App. */
+function useSignIn(login: string, onDone: () => void) {
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [asked, setAsked] = useState(false);
+  const enter = useMutation({
+    mutationFn: () => api<{ code?: true }>('POST', '/auth/login', { login, password, ...(asked && { code }) }),
+    onSuccess: (r) => (r.code ? setAsked(true) : onDone()),
+    onError: () => (asked ? setCode('') : setPassword('')),
+  });
+  const back = () => {
+    setAsked(false);
+    setPassword('');
+    setCode('');
+    enter.reset();
+  };
+  return { password, setPassword, code, setCode, asked, enter, back };
+}
+
+function CodeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  return (
+    <Field label={label}>
+      <input autoFocus required maxLength={40} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} className="field tabular-nums" value={value} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+const CODE_LABEL = 'Code aus der App oder ein Ersatzcode';
+
 export function LoginScreen() {
   const client = useQueryClient();
   const [login, setLogin] = useState('');
-  const [password, setPassword] = useState('');
-  const enter = useMutation({
-    mutationFn: () => api('POST', '/auth/login', { login, password }),
-    onSuccess: () => client.invalidateQueries(stateQuery),
-    onError: () => setPassword(''),
-  });
+  const { password, setPassword, code, setCode, asked, enter, back } = useSignIn(login, () => void client.invalidateQueries(stateQuery));
+  if (asked)
+    return (
+      <Gate title="Noch ein Code" text="Öffne die Authenticator-App auf deinem Handy." onSubmit={() => enter.mutate()}>
+        <CodeField label={CODE_LABEL} value={code} onChange={setCode} />
+        <Problem error={enter.error} />
+        <Button type="submit" variant="solid" className="w-full" disabled={enter.isPending}>
+          Anmelden
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={back}>
+          Zurück
+        </Button>
+      </Gate>
+    );
   return (
     <Gate title="Anmelden" onSubmit={() => enter.mutate()}>
       <Field label="Anmeldename">
@@ -68,7 +105,7 @@ export function LoginScreen() {
       <Button type="submit" variant="solid" className="w-full" disabled={enter.isPending}>
         Anmelden
       </Button>
-      <p className="text-sm text-soft">Passwort vergessen? Ein Administrator kann dir einen neuen Link geben.</p>
+      <p className="text-sm text-soft">Passwort vergessen oder Handy verloren? Ein Administrator kann dir helfen.</p>
     </Gate>
   );
 }
@@ -76,23 +113,22 @@ export function LoginScreen() {
 /** Die Anmeldung ist abgelaufen, während der Plan offen war. */
 export function ExpiredDialog() {
   const login = useSession((s) => s.login);
-  const [password, setPassword] = useState('');
-  const enter = useMutation({
-    mutationFn: () => api('POST', '/auth/login', { login, password }),
-    onSuccess: () => {
-      useSession.setState({ expired: false });
-      void flush();
-    },
-    onError: () => setPassword(''),
+  const { password, setPassword, code, setCode, asked, enter } = useSignIn(login, () => {
+    useSession.setState({ expired: false });
+    void flush();
   });
   return (
     <Dialog title="Bitte wieder anmelden" onClose={() => {}}>
       <form className="space-y-4" onSubmit={submit(() => enter.mutate())}>
         <p className="text-soft">Deine Anmeldung ist abgelaufen. Der Plan bleibt offen, deine letzten Änderungen werden danach gespeichert.</p>
         <input type="hidden" autoComplete="username" value={login} />
-        <Field label={`Passwort für ${login}`}>
-          <input autoFocus type="password" required autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        {asked ? (
+          <CodeField label={CODE_LABEL} value={code} onChange={setCode} />
+        ) : (
+          <Field label={`Passwort für ${login}`}>
+            <input autoFocus type="password" required autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+        )}
         <Problem error={enter.error} />
         <div className="flex justify-between gap-2">
           <Button variant="ghost" onClick={restart}>
@@ -104,6 +140,113 @@ export function ExpiredDialog() {
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/* ---------- Zweiter Faktor ---------- */
+
+function QrCode({ text }: { text: string }) {
+  const { data, size } = encode(text, { border: 2 });
+  const path = data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('');
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR-Code für die Authenticator-App" className="mx-auto size-48 rounded-lg bg-white" shapeRendering="crispEdges">
+      <path d={path} fill="#000" />
+    </svg>
+  );
+}
+
+/** App verbinden, Code prüfen, Ersatzcodes zeigen */
+function SecondFactorSteps({ start, onDone }: { start: { secret: string; uri: string }; onDone: () => void }) {
+  const [code, setCode] = useState('');
+  const finish = useMutation({ mutationFn: () => api<{ codes: string[] }>('POST', '/auth/second/finish', { code }), onError: () => setCode('') });
+  if (finish.data)
+    return (
+      <div className="space-y-4">
+        <p>Eingerichtet. Bewahre diese Ersatzcodes sicher auf, am besten im Passwortmanager. Jeder gilt einmal, falls das Handy verloren geht. Sie werden nur jetzt angezeigt.</p>
+        <CopyBlock label="Ersatzcodes" text={finish.data.codes.join('\n')} />
+        <Button variant="solid" className="w-full" onClick={onDone}>
+          Ich habe sie gespeichert
+        </Button>
+      </div>
+    );
+  return (
+    <form className="space-y-4" onSubmit={submit(() => finish.mutate())}>
+      <p className="text-soft">Scanne den Code mit einer Authenticator-App, zum Beispiel Google Authenticator, Microsoft Authenticator oder Bitwarden.</p>
+      <QrCode text={start.uri} />
+      <p className="text-center text-sm text-soft">
+        Oder von Hand eintragen:
+        <span className="mt-1 block font-mono break-all text-ink select-all">{start.secret.match(/.{4}/g)!.join(' ')}</span>
+      </p>
+      <CodeField label="Der sechsstellige Code aus der App" value={code} onChange={setCode} />
+      <Problem error={finish.error} />
+      <Button type="submit" variant="solid" className="w-full" disabled={finish.isPending || !code.trim()}>
+        Bestätigen
+      </Button>
+    </form>
+  );
+}
+
+/** Auf einem Server Pflicht, bevor es zu den Kunden geht */
+export function SecondFactorScreen() {
+  const client = useQueryClient();
+  const start = useQuery({ queryKey: ['second'], queryFn: () => api<{ secret: string; uri: string }>('POST', '/auth/second/start', {}), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });
+  return (
+    <main className="grid min-h-full place-items-center p-6">
+      <div className="w-full max-w-sm space-y-4 rounded-2xl bg-panel p-7">
+        <h1 className="text-2xl font-bold [font-stretch:88%]">Zweiten Faktor einrichten</h1>
+        <Problem error={start.error} />
+        {start.data && <SecondFactorSteps start={start.data} onDone={() => void client.invalidateQueries(stateQuery)} />}
+        <Button variant="ghost" className="w-full" onClick={logout}>
+          Abmelden
+        </Button>
+      </div>
+    </main>
+  );
+}
+
+function SecondFactorSettings({ active, server }: { active: boolean; server: boolean }) {
+  const client = useQueryClient();
+  const [password, setPassword] = useState('');
+  const reload = () => {
+    setPassword('');
+    start.reset();
+    void client.invalidateQueries(stateQuery);
+  };
+  const start = useMutation({ mutationFn: () => api<{ secret: string; uri: string }>('POST', '/auth/second/start', active ? { password } : {}) });
+  const remove = useMutation({
+    mutationFn: () => api('POST', '/auth/second/remove', { password }),
+    onSuccess: () => {
+      reload();
+      useStore.getState().say('Der zweite Faktor ist entfernt.');
+    },
+  });
+  return (
+    <section className="mt-6 space-y-4 border-t border-line pt-5" aria-label="Zweiter Faktor">
+      <h3 className="font-semibold">Zweiter Faktor</h3>
+      {start.data ? (
+        <SecondFactorSteps start={start.data} onDone={reload} />
+      ) : (
+        <>
+          <p className="text-soft">{active ? 'Eingerichtet. Beim Anmelden wird zusätzlich ein Code aus deiner App verlangt.' : 'Beim Anmelden wird zusätzlich ein Code aus einer App auf deinem Handy verlangt. Ein gestohlenes Passwort reicht dann nicht mehr.'}</p>
+          {active && (
+            <Field label="Zum Ändern dein Passwort">
+              <input type="password" autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          )}
+          <Problem error={start.error ?? remove.error} />
+          <div className="flex justify-end gap-2">
+            {active && !server && (
+              <Button variant="danger" disabled={!password || remove.isPending} onClick={() => remove.mutate()}>
+                Entfernen
+              </Button>
+            )}
+            <Button disabled={(active && !password) || start.isPending} onClick={() => start.mutate()}>
+              {active ? 'Neu einrichten' : 'Einrichten'}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -240,6 +383,7 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
+      {data?.login && <SecondFactorSettings active={!!data.user?.second} server={data.server} />}
       {data?.login && <PasswordForm />}
     </Dialog>
   );
@@ -257,6 +401,7 @@ interface AccountInput {
 interface Account extends AccountInput {
   id: string;
   ready: boolean;
+  second: boolean;
 }
 const EMPTY: AccountInput = { name: '', login: '', admin: false, disabled: false, roles: {} };
 const when = new Intl.DateTimeFormat('de-AT', { dateStyle: 'short', timeStyle: 'short' });
@@ -287,6 +432,14 @@ function AccountForm({ account, onDone }: { account?: Account; onDone: (link?: {
     },
   });
   const invite = useMutation({ mutationFn: () => api<{ token: string }>('POST', `/users/${account!.id}/invite`), onSuccess: (r) => onDone({ name: account!.name, token: r.token }) });
+  const reset = useMutation({
+    mutationFn: () => api('POST', `/users/${account!.id}/second/reset`),
+    onSuccess: async () => {
+      await reload();
+      useStore.getState().say(`Der zweite Faktor von ${account!.name} ist entfernt.`);
+      onDone();
+    },
+  });
   const setRole = (id: string, role: string) => {
     const { [id]: _, ...rest } = v.roles;
     patch({ roles: role ? { ...rest, [id]: role as Role } : rest });
@@ -337,15 +490,20 @@ function AccountForm({ account, onDone }: { account?: Account; onDone: (link?: {
           </span>
         </label>
       )}
-      <Problem error={save.error ?? invite.error} />
+      <Problem error={save.error ?? invite.error ?? reset.error} />
       <div className="flex flex-wrap justify-between gap-2">
-        {account && !account.disabled ? (
-          <Button disabled={invite.isPending} onClick={() => invite.mutate()}>
-            {account.ready ? 'Link für neues Passwort' : 'Neuer Einladungslink'}
-          </Button>
-        ) : (
-          <span />
-        )}
+        <div className="flex flex-wrap gap-2">
+          {account && !account.disabled && (
+            <Button disabled={invite.isPending} onClick={() => invite.mutate()}>
+              {account.ready ? 'Link für neues Passwort' : 'Neuer Einladungslink'}
+            </Button>
+          )}
+          {account?.second && (
+            <Button disabled={reset.isPending} title="Etwa bei verlorenem Handy" onClick={() => reset.mutate()}>
+              Zweiten Faktor entfernen
+            </Button>
+          )}
+        </div>
         <Button type="submit" variant="solid" disabled={save.isPending || !v.name.trim() || !v.login.trim()}>
           {account ? 'Speichern' : 'Anlegen'}
         </Button>

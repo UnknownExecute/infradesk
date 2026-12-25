@@ -1,6 +1,8 @@
 import { ConflictException, HttpException, Inject, Injectable, NotFoundException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
+import { Config } from './config';
 import { Db, type Query } from './db';
 import { checkPassword, hashPassword, hashToken, newToken } from './password';
+import { matchingStep, newRecoveryCodes, newSecret, plainRecoveryCode } from './totp';
 
 /** Recht an einem Kunden. Administratoren dürfen alle Kunden bearbeiten. */
 export type Role = 'view' | 'edit';
@@ -9,6 +11,8 @@ export interface User {
   name: string;
   login: string | null;
   admin: boolean;
+  /** Hat den zweiten Faktor eingerichtet */
+  second: boolean;
 }
 export interface Account extends User {
   disabled: boolean;
@@ -24,7 +28,7 @@ export interface AccountInput {
   roles: Record<string, Role>;
 }
 
-const USER = 'u.id, u.name, u.login, u.admin';
+const USER = 'u.id, u.name, u.login, u.admin, u.totp is not null as second';
 const LOG_ENTRIES = 200;
 const FREE_TRIES = 5;
 const MAX_WAIT = 15 * 60_000;
@@ -57,12 +61,21 @@ class Brake {
 export class AuthService {
   private on = false;
   private readonly brake = new Brake();
-  constructor(@Inject(Db) private readonly db: Db) {}
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(Config) readonly config: Config,
+  ) {}
 
-  /** Die Anmeldung gilt, sobald jemand ein Passwort hat. Ausschalten lässt sie sich nicht. */
+  /** Auf einem Server gilt die Anmeldung immer, sonst sobald jemand ein Passwort hat. Ausschalten lässt sie sich nicht. */
   async active() {
+    if (this.config.server) return true;
     this.on ||= (await this.db.system((q) => q('select 1 from users where password is not null limit 1'))).length > 0;
     return this.on;
+  }
+
+  /** Auf einem Server kommt niemand ohne zweiten Faktor an Daten. */
+  complete(user: User) {
+    return user.second || !this.config.server;
   }
 
   /** Ohne Anmeldung arbeitet jeder an diesem Computer als erster Benutzer. */
@@ -94,7 +107,7 @@ export class AuthService {
     const [user] = await this.db.system((q) =>
       q<User>(`update ai_keys k set used_at = now() from users u where u.id = k.user_id and k.hash = $1 and not u.disabled returning ${USER}`, [hashToken(token)]),
     );
-    return user;
+    return user && this.complete(user) ? user : undefined;
   }
 
   async role(user: User, tenantId: string): Promise<Role | undefined> {
@@ -118,6 +131,7 @@ export class AuthService {
 
   /** Schaltet die Anmeldung ein. Ab jetzt kommt niemand mehr ohne Passwort hinein. */
   async enable(login: string, password: string) {
+    if (this.config.server) throw new ConflictException('Die Anmeldung ist schon eingerichtet.');
     const user = await this.local();
     if (!user) throw new UnprocessableEntityException('Bitte zuerst deinen Namen eintragen.');
     this.checkRules(password, login);
@@ -131,7 +145,8 @@ export class AuthService {
     });
   }
 
-  async login(login: string, password: string, from: string) {
+  /** Liefert keinen Schlüssel, wenn noch der Code aus der App fehlt. */
+  async login(login: string, password: string, code: string | undefined, from: string): Promise<string | undefined> {
     const key = `${from} ${login.toLowerCase()}`;
     this.brake.take(key);
     const [user] = await this.db.system((q) => q<User & { password: string | null; disabled: boolean }>(`select ${USER}, u.password, u.disabled from users u where lower(login) = lower($1)`, [login]));
@@ -140,6 +155,16 @@ export class AuthService {
       // Unbekannte Eingaben nicht festhalten, es könnte ein vertipptes Passwort sein
       await this.db.system((q) => this.note(q, user?.name ?? 'Unbekannt', 'Anmeldung fehlgeschlagen'));
       throw new UnauthorizedException('Anmeldename oder Passwort stimmt nicht.');
+    }
+    if (user!.second) {
+      if (!code) return undefined;
+      const codes = `code ${user!.id}`;
+      this.brake.take(codes);
+      if (!(await this.checkCode(user!, code))) {
+        await this.db.system((q) => this.note(q, user!.name, 'Falscher Code beim Anmelden'));
+        throw new UnauthorizedException('Der Code stimmt nicht.');
+      }
+      this.brake.clear(codes);
     }
     this.brake.clear(key);
     return this.db.system(async (q) => {
@@ -154,11 +179,7 @@ export class AuthService {
   }
 
   async changePassword(user: User, current: string, next: string) {
-    const key = `password ${user.id}`;
-    this.brake.take(key);
-    const [row] = await this.db.system((q) => q<{ password: string | null }>('select password from users where id = $1', [user.id]));
-    if (!(await checkPassword(current, row?.password))) throw new UnprocessableEntityException('Das bisherige Passwort stimmt nicht.');
-    this.brake.clear(key);
+    await this.confirmPassword(user, current);
     this.checkRules(next, user.login);
     const hash = await hashPassword(next);
     return this.db.system((q) => this.setPassword(q, user, hash, 'Passwort geändert'));
@@ -180,11 +201,81 @@ export class AuthService {
     return this.db.system(async (q) => {
       const used = await q('delete from invites where hash = $1 and expires_at > now() returning user_id', [hashToken(token)]);
       if (!used.length) throw new NotFoundException('Dieser Link gilt nicht mehr. Bitte lass dir einen neuen geben.');
-      return this.setPassword(q, user, hash, 'Passwort über einen Link gesetzt');
+      const session = await this.setPassword(q, user, hash, 'Passwort über einen Link gesetzt');
+      if (!user.second) return session;
+      // Der Link ersetzt nur das Passwort, nicht den zweiten Faktor
+      await q('delete from sessions where user_id = $1', [user.id]);
+      return undefined;
+    });
+  }
+
+  /* ---------- Zweiter Faktor ---------- */
+
+  /** Beginnt das Einrichten. Es gilt erst, wenn ein Code aus der App stimmt. */
+  async startSecond(user: User, password?: string) {
+    await this.mustBeActive();
+    if (user.second) await this.confirmPassword(user, password);
+    const secret = newSecret();
+    await this.db.system((q) => q('update users set totp_new = $2 where id = $1', [user.id, secret]));
+    const label = encodeURIComponent(`InfraDesk:${user.login}`);
+    return { secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=InfraDesk` };
+  }
+
+  async finishSecond(user: User, code: string) {
+    const key = `code ${user.id}`;
+    this.brake.take(key);
+    return this.db.system(async (q) => {
+      const [row] = await q<{ secret: string | null }>('select totp_new as secret from users where id = $1 for update', [user.id]);
+      const step = row?.secret ? matchingStep(row.secret, code.replace(/\s/g, '')) : undefined;
+      if (step === undefined) throw new UnprocessableEntityException('Der Code stimmt nicht. Geht die Uhr auf dem Handy richtig?');
+      this.brake.clear(key);
+      await q('update users set totp = totp_new, totp_new = null, totp_step = $2 where id = $1', [user.id, step]);
+      await q('delete from recovery_codes where user_id = $1', [user.id]);
+      const codes = newRecoveryCodes();
+      for (const c of codes) await q('insert into recovery_codes (user_id, hash) values ($1, $2)', [user.id, hashToken(plainRecoveryCode(c))]);
+      await q('delete from sessions where user_id = $1', [user.id]);
+      await this.note(q, user.name, 'Zweiten Faktor eingerichtet');
+      return { codes, session: await this.open(q, user.id) };
+    });
+  }
+
+  async removeSecond(user: User, password: string) {
+    if (this.config.server) throw new ConflictException('Auf dem Server ist der zweite Faktor Pflicht.');
+    await this.confirmPassword(user, password);
+    return this.resetSecond(user.name, user.id, false);
+  }
+
+  /** Etwa bei verlorenem Handy. Beim nächsten Anmelden lässt er sich neu einrichten. */
+  async resetSecond(by: string, id: string, signOut = true) {
+    return this.db.system(async (q) => {
+      const user = await this.find(q, id);
+      await q('update users set totp = null, totp_new = null where id = $1', [id]);
+      await q('delete from recovery_codes where user_id = $1', [id]);
+      if (signOut) await q('delete from sessions where user_id = $1', [id]);
+      await this.note(q, by, `Zweiten Faktor von ${user.name} entfernt`);
+      return {};
+    });
+  }
+
+  /** Jeder Code gilt nur einmal, auch wenn ihn jemand mitgelesen hat. */
+  private checkCode(user: User, code: string) {
+    return this.db.system(async (q) => {
+      const [row] = await q<{ totp: string }>('select totp from users where id = $1', [user.id]);
+      const step = matchingStep(row!.totp, code.replace(/\s/g, ''));
+      if (step !== undefined) return (await q('update users set totp_step = $2 where id = $1 and totp_step < $2 returning id', [user.id, step])).length > 0;
+      const used = await q('delete from recovery_codes where user_id = $1 and hash = $2 returning hash', [user.id, hashToken(plainRecoveryCode(code))]);
+      if (used.length) await this.note(q, user.name, 'Mit einem Ersatzcode angemeldet');
+      return used.length > 0;
     });
   }
 
   /* ---------- Benutzer verwalten ---------- */
+
+  /** Der erste Administrator auf einem Server. Sein Passwort wählt er über den Link. */
+  async createFirst(name: string, login: string) {
+    if (!this.config.server || (await this.accounts()).some((a) => a.ready)) throw new ConflictException('Es gibt schon einen Administrator.');
+    return this.createAccount({ name: 'Server' }, { name, login, admin: true, disabled: false, roles: {} });
+  }
 
   accounts(): Promise<Account[]> {
     return this.db.system((q) =>
@@ -196,7 +287,7 @@ export class AuthService {
     );
   }
 
-  async createAccount(by: User, input: AccountInput) {
+  async createAccount(by: Pick<User, 'name'>, input: AccountInput) {
     await this.mustBeActive();
     return this.db.system(async (q) => {
       await this.lock(q);
@@ -268,6 +359,14 @@ export class AuthService {
   }
 
   /* ---------- Hilfen ---------- */
+
+  private async confirmPassword(user: User, password = '') {
+    const key = `password ${user.id}`;
+    this.brake.take(key);
+    const [row] = await this.db.system((q) => q<{ password: string | null }>('select password from users where id = $1', [user.id]));
+    if (!(await checkPassword(password, row?.password))) throw new UnprocessableEntityException('Das bisherige Passwort stimmt nicht.');
+    this.brake.clear(key);
+  }
 
   private checkRules(password: string, login: string | null) {
     if (password.length < 12) throw new UnprocessableEntityException('Das Passwort braucht mindestens 12 Zeichen.');

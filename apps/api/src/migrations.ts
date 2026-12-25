@@ -164,4 +164,16 @@ export const migrations = [
     text text not null
   );
   `,
+  `
+  -- Zweiter Faktor: Geheimnis der App, der zuletzt benutzte Zeitschritt und Ersatzcodes
+  alter table users
+    add totp text,
+    add totp_new text,
+    add totp_step bigint not null default 0;
+  create table recovery_codes (
+    user_id uuid not null references users,
+    hash text not null,
+    primary key (user_id, hash)
+  );
+  `,
 ];

@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { codeAt, stepNow } from '../../api/src/totp';
 
 /** Eigener Dienst, weil sich die Anmeldung nicht mehr ausschalten lässt */
 test.use({ baseURL: 'http://localhost:5183' });
@@ -132,4 +133,39 @@ test('KI-Programm bekommt einen eigenen Schlüssel', async ({ page }) => {
   await expect(box).toContainText('Authorization: Bearer ifd_');
   await box.getByRole('button', { name: 'Schlüssel Mein PC löschen' }).click();
   await expect(box).not.toContainText('INFRADESK_KEY');
+});
+
+test('Zweiter Faktor: einrichten, mit Code und mit Ersatzcode anmelden, entfernen', async ({ page, browser }) => {
+  await page.goto('/');
+  await signIn(page, 'dominik');
+  await ready(page);
+  await menu(page, 'Dein Konto');
+  const box = page.getByRole('region', { name: 'Zweiter Faktor' });
+  await box.getByRole('button', { name: 'Einrichten' }).click();
+  await expect(box.getByRole('img', { name: /QR-Code/ })).toBeVisible();
+  const secret = (await box.locator('.font-mono').textContent())!.replace(/\s/g, '');
+  await box.getByLabel(/^Der sechsstellige Code/).fill('000000');
+  await box.getByRole('button', { name: 'Bestätigen' }).click();
+  await expect(box.getByRole('alert')).toContainText('Der Code stimmt nicht');
+  await box.getByLabel(/^Der sechsstellige Code/).fill(codeAt(secret, stepNow()));
+  await box.getByRole('button', { name: 'Bestätigen' }).click();
+  const [first] = (await box.locator('pre').textContent())!.split('\n');
+  await box.getByRole('button', { name: 'Ich habe sie gespeichert' }).click();
+  await expect(box).toContainText('Eingerichtet.');
+
+  const other = await fresh(browser);
+  await signIn(other, 'dominik');
+  await expect(other.getByRole('heading', { name: 'Noch ein Code' })).toBeVisible();
+  await other.getByLabel(/^Code aus der App/).fill(codeAt(secret, stepNow() + 1));
+  await other.getByRole('button', { name: 'Anmelden' }).click();
+  await ready(other);
+  const third = await fresh(browser);
+  await signIn(third, 'dominik');
+  await third.getByLabel(/^Code aus der App/).fill(first!);
+  await third.getByRole('button', { name: 'Anmelden' }).click();
+  await ready(third);
+
+  await box.getByLabel('Zum Ändern dein Passwort').fill(SECRET);
+  await box.getByRole('button', { name: 'Entfernen' }).click();
+  await expect(box).toContainText('Ein gestohlenes Passwort reicht dann nicht mehr.');
 });

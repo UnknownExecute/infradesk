@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { COOKIE, Me, Need, sessionToken } from './auth.guard';
+import { cookieName, Me, Need, sessionToken } from './auth.guard';
 import { AuthService, type User } from './auth.service';
 import { parse, title } from './parse';
 import { PlansService } from './plans.service';
@@ -10,7 +10,9 @@ const Name = z.object({ name: title });
 const login = z.string().trim().regex(/^[^\s]{2,100}$/, 'ohne Leerzeichen, mindestens 2 Zeichen');
 /** Regeln für neue Passwörter prüft der AuthService */
 const password = z.string().min(1).max(200);
-const Login = z.object({ login: z.string().trim().max(200), password });
+const Login = z.object({ login: z.string().trim().max(200), password, code: z.string().max(40).optional() });
+const Code = z.object({ code: z.string().max(40) });
+const Password = z.object({ password: password.optional() });
 const Enable = z.object({ login, password });
 const Change = z.object({ current: password, next: password });
 const Invite = z.object({ token: z.string().max(100) });
@@ -33,7 +35,15 @@ export class AuthController {
   @Get('state')
   @Need('public')
   async state(@Me() user?: User) {
-    return { login: await this.auth.active(), user: user ?? null, tenants: user ? await this.plans.tenants(user) : [] };
+    const complete = !!user && this.auth.complete(user);
+    return {
+      login: await this.auth.active(),
+      server: this.auth.config.server,
+      user: user ?? null,
+      /** Angemeldet, aber der zweite Faktor fehlt noch */
+      setup: !!user && !complete,
+      tenants: complete ? await this.plans.tenants(user) : [],
+    };
   }
 
   /** Beim ersten Start legt das den Benutzer an. */
@@ -55,16 +65,17 @@ export class AuthController {
   @Need('public')
   @HttpCode(200)
   async login(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
-    const { login, password } = parse(Login, body);
-    return this.signIn(res, await this.auth.login(login, password, req.ip ?? ''));
+    const { login, password, code } = parse(Login, body);
+    const session = await this.auth.login(login, password, code, req.ip ?? '');
+    return session ? this.signIn(res, session) : { code: true };
   }
 
   @Post('auth/logout')
   @Need('public')
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.auth.logout(sessionToken(req));
-    res.clearCookie(COOKIE, { path: '/' });
+    await this.auth.logout(sessionToken(req, this.auth.config.server));
+    res.clearCookie(cookieName(this.auth.config.server), { path: '/', secure: this.auth.config.server });
     return {};
   }
 
@@ -89,7 +100,31 @@ export class AuthController {
   @HttpCode(200)
   async accept(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const { token, password } = parse(Accept, body);
-    return this.signIn(res, await this.auth.acceptInvite(token, password));
+    const session = await this.auth.acceptInvite(token, password);
+    return session ? this.signIn(res, session) : {};
+  }
+
+  @Post('auth/second/start')
+  @Need('signed-in')
+  @HttpCode(200)
+  startSecond(@Me() user: User, @Body() body: unknown) {
+    return this.auth.startSecond(user, parse(Password, body).password);
+  }
+
+  @Post('auth/second/finish')
+  @Need('signed-in')
+  @HttpCode(200)
+  async finishSecond(@Me() user: User, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    const { codes, session } = await this.auth.finishSecond(user, parse(Code, body).code);
+    this.signIn(res, session);
+    return { codes };
+  }
+
+  @Post('auth/second/remove')
+  @Need('user')
+  @HttpCode(200)
+  removeSecond(@Me() user: User, @Body() body: unknown) {
+    return this.auth.removeSecond(user, parse(Password, body).password ?? '');
   }
 
   @Get('users')
@@ -114,6 +149,13 @@ export class AuthController {
   @Need('admin')
   renewInvite(@Me() user: User, @Param('user', ParseUUIDPipe) id: string) {
     return this.auth.renewInvite(user.name, id);
+  }
+
+  @Post('users/:user/second/reset')
+  @Need('admin')
+  @HttpCode(200)
+  resetSecond(@Me() user: User, @Param('user', ParseUUIDPipe) id: string) {
+    return this.auth.resetSecond(user.name, id);
   }
 
   @Get('access-log')
@@ -142,7 +184,7 @@ export class AuthController {
 
   /** Der Schlüssel steht nur in einem Cookie, das Skripte der Seite nicht lesen können. */
   private signIn(res: Response, token: string) {
-    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
+    res.cookie(cookieName(this.auth.config.server), token, { httpOnly: true, secure: this.auth.config.server, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
     return {};
   }
 }
