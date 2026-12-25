@@ -3,6 +3,7 @@ import { DEVICE_TYPES, deviceType } from './catalog';
 import type { Data, Kind } from './entities';
 import { resolvePort, splitPort } from './graph';
 import { SERVICE_KINDS, withChildren } from './services';
+import { MAIN, parseNetwork } from './sites';
 import { COMPANY, type Doc } from './types';
 
 const id = z.string().min(1).max(120);
@@ -13,17 +14,19 @@ const date = z.string().regex(/^\d{4,6}-\d{2}-\d{2}$/);
 const steps = z.array(z.object({ text: z.string().max(500), done: z.boolean() })).max(200);
 const typeIds = new Set(DEVICE_TYPES.map((t) => t.id));
 
+const status = z.enum(['up', 'down', 'planned']);
+
 const schemas = {
   settings: z.object({ company: name, floor: name, trunkY: num }),
-  room: z.object({ id, name, x: num, y: num, w: num, h: num, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']) }),
+  room: z.object({ id, siteId: id.optional(), name, x: num, y: num, w: num, h: num, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']) }),
   opening: z.object({
-    id, kind: z.enum(['door', 'window']), x: num, y: num, len: num,
+    id, siteId: id.optional(), kind: z.enum(['door', 'window']), x: num, y: num, len: num,
     dir: z.enum(['h', 'v']), flip: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
   }),
   person: z.object({ id, name, role: name, email: name.optional(), phone: name.optional() }),
   item: z.object({
-    id,
-    kind: z.enum(['desk', 'outlet', 'ap', 'printer', 'rack', 'table', 'sofa', 'plant', 'cabinet', 'kitchen', 'tv']),
+    id, siteId: id.optional(),
+    kind: z.enum(['desk', 'outlet', 'ap', 'printer', 'rack', 'table', 'sofa', 'plant', 'cabinet', 'kitchen', 'tv', 'gateway']),
     name, x: num, y: num, w: num, h: num,
     rot: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
     personId: id.optional(),
@@ -53,6 +56,13 @@ const schemas = {
     id, date, text, by: name, targetId: id, target: name.optional(),
     check: z.object({ title: name, result: z.enum(['ok', 'issues']), due: date, steps, template: name.optional() }).optional(),
   }),
+  site: z.object({
+    id, name, address: name.optional(), lat: z.number().min(-85).max(85).optional(), lon: z.number().min(-180).max(180).optional(), turn: z.number().min(-360).max(360).optional(),
+    x: num.optional(), y: num.optional(), networks: z.array(z.string().max(60).refine(parseNetwork, 'Netze so angeben: 192.168.1.0/24')).max(100),
+    floor: name.optional(), trunkY: num.optional(), note: text.optional(),
+  }),
+  tunnel: z.object({ id, name: name.optional(), a: id, b: id, type: z.enum(['ipsec', 'wireguard', 'openvpn', 'sdwan', 'line', 'other']), status, note: text.optional() }),
+  uplink: z.object({ id, siteId: id, name, deviceId: id.optional(), ip: name.optional(), speed: name.optional(), status, note: text.optional() }),
   vlan: z.object({ vlan: z.number().int().min(0).max(4094) }),
 } satisfies Record<Kind, z.ZodType<Data>>;
 
@@ -69,6 +79,12 @@ export function docProblems(doc: Doc): string[] {
   const items = new Map(doc.items.map((i) => [i.id, i]));
   const devices = new Map(doc.devices.map((d) => [d.id, d]));
   const people = new Set(doc.people.map((p) => p.id));
+
+  const sites = new Set([MAIN, ...doc.sites.map((s) => s.id)]);
+  for (const x of [...doc.rooms, ...doc.items]) if (x.siteId && !sites.has(x.siteId)) out.push(`${x.name}: Den Standort gibt es nicht.`);
+  if (doc.openings.some((o) => o.siteId && !sites.has(o.siteId))) out.push('Eine Tür oder ein Fenster gehört zu einem Standort, den es nicht gibt.');
+  for (const t of doc.tunnels) if ([t.a, t.b].some((e) => !devices.has(e) && !sites.has(e))) out.push('Ein Tunnel endet an einem Gerät oder Standort, den es nicht gibt.');
+  for (const u of doc.uplinks) if (!sites.has(u.siteId) || (u.deviceId && !devices.has(u.deviceId))) out.push(`${u.name}: Den Standort oder das Gerät der Internetleitung gibt es nicht.`);
 
   const seated = new Set<string>();
   for (const i of doc.items) {

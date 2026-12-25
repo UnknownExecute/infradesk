@@ -5,7 +5,10 @@ import { cableAt, deviceLabel, freeAt, itemOf, portId, resolvePort, roomOf } fro
 import { placeOpening, placeOutlet, snap } from './placement';
 import { PRODUCTS, SERVICE_KINDS } from './services';
 import { SECURITY_TEMPLATES, planSecurity } from './security';
-import { COMPANY, type Device, type Doc, type Item, type ItemKind, type PortDef, type Room, type Service } from './types';
+import {
+  MAIN, TUNNEL_TYPES, editSite, isGateway, parseNetwork, siteById, siteIdOf, siteList, siteOfDevice, sitePlan, tunnelName, tunnelProblem, uplinkName,
+} from './sites';
+import { COMPANY, type Device, type Doc, type Item, type ItemKind, type PortDef, type Room, type Service, type Site, type Tunnel, type Uplink } from './types';
 
 /**
  * Bauanweisungen, mit denen eine KI den Plan verändert. Sie nennt Dinge beim Namen,
@@ -33,20 +36,29 @@ const serviceFields = {
   note: z.string().optional().describe('Keine Passwörter'),
 };
 
+const siteRef = ref.optional().describe('Standort. Weglassen für den ersten.');
+const linkStatus = z.enum(['up', 'down', 'planned']).optional().describe('up: aktiv, down: gestört, planned: geplant');
+const siteFields = {
+  address: z.string().optional(), networks: z.array(z.string()).optional().describe('IP-Bereiche wie 192.168.1.0/24. Ersetzt die bisherige Liste.'),
+  lat: z.number().min(-85).max(85).optional().describe('Nur eintragen, wenn die Lage sicher bekannt ist'), lon: z.number().min(-180).max(180).optional(), note: z.string().optional(),
+};
+const uplinkFields = { device: ref.optional().describe('Router oder Firewall, an der sie endet'), ip: z.string().optional().describe('Öffentliche IP-Adresse'), speed: z.string().optional(), status: linkStatus, note: z.string().optional().describe('Keine Passwörter') };
+
 export const Operation = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('add_room'), name: z.string(), x: cm, y: cm, w: cm, h: cm, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']).optional() })
+  z.object({ op: z.literal('add_room'), name: z.string(), x: cm, y: cm, w: cm, h: cm, floor: z.enum(['oak', 'carpet', 'tile', 'concrete']).optional(), site: siteRef })
     .describe('Raum. x und y sind die linke obere Ecke, benachbarte Räume teilen sich eine Kante.'),
-  z.object({ op: z.literal('add_opening'), kind: z.enum(['door', 'window']), x: cm, y: cm, width: cm.optional() })
+  z.object({ op: z.literal('add_opening'), kind: z.enum(['door', 'window']), x: cm, y: cm, width: cm.optional(), site: siteRef })
     .describe('Tür oder Fenster, rastet an der nächsten Wand ein'),
   z.object({ op: z.literal('add_person'), name: z.string(), role: z.string().optional(), email: z.string().optional(), phone: z.string().optional(), desk: ref.optional().describe('Schreibtisch, an dem die Person sitzt') }),
   z.object({
     op: z.literal('add_item'),
-    kind: z.enum(['desk', 'outlet', 'ap', 'printer', 'rack', 'table', 'sofa', 'plant', 'cabinet', 'kitchen', 'tv']),
+    kind: z.enum(['desk', 'outlet', 'ap', 'printer', 'rack', 'table', 'sofa', 'plant', 'cabinet', 'kitchen', 'tv', 'gateway']).describe('gateway: kleine Firewall, die nicht in einem Schrank steht'),
     name: z.string(),
     room: ref.optional().describe('Raum, in dem InfraDesk einen freien Platz sucht. Alternative zu x und y.'),
     x: cm.optional().describe('Mittelpunkt'), y: cm.optional().describe('Mittelpunkt'), rotation: rot.optional(),
     units: z.number().int().min(1).max(60).optional().describe('Nur rack: Höheneinheiten'),
     purpose: z.enum(['network', 'server']).optional().describe('Nur rack'),
+    site: siteRef.describe('Standort, wenn x und y statt room angegeben sind'),
   }).describe('Möbel, Schrank, Netzwerkdose, Access Point oder Drucker. Dose, Access Point, Drucker und Display bekommen ihr Gerät automatisch, mit demselben Namen.'),
   z.object({
     op: z.literal('add_device'), type: z.string().describe('ID aus list_device_types'), name: z.string().optional(),
@@ -81,7 +93,16 @@ export const Operation = z.discriminatedUnion('op', [
     op: z.literal('plan_security'),
     templates: z.array(z.enum(SECURITY_TEMPLATES.map((t) => t.id) as [string, ...string[]])).optional().describe('Weglassen für alle, die noch fehlen'),
   }).describe('Plant wiederkehrende Sicherheitsaufgaben nach ISO 27001 mit fertigen Checklisten ein, siehe get_security_status'),
-  z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person', 'service']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin'),
+  z.object({ op: z.literal('add_site'), name: z.string(), ...siteFields }).describe('Weiterer Standort mit eigenem Raumplan'),
+  z.object({ op: z.literal('update_site'), site: ref, name: z.string().optional(), ...siteFields }),
+  z.object({
+    op: z.literal('add_tunnel'), from: ref.describe('Router oder Firewall, ersatzweise der Standort'), to: ref, type: z.enum(TUNNEL_TYPES as [Tunnel['type'], ...Tunnel['type'][]]),
+    name: z.string().optional(), status: linkStatus, note: z.string().optional().describe('Keine Schlüssel oder Passwörter'),
+  }).describe('Tunnel oder Leitung zwischen zwei Standorten'),
+  z.object({ op: z.literal('update_tunnel'), tunnel: ref, name: z.string().optional(), type: z.enum(TUNNEL_TYPES as [Tunnel['type'], ...Tunnel['type'][]]).optional(), status: linkStatus, note: z.string().optional() }),
+  z.object({ op: z.literal('add_uplink'), site: siteRef, name: z.string().describe('z. B. Anbieter und Art'), ...uplinkFields }).describe('Internetleitung eines Standorts'),
+  z.object({ op: z.literal('update_uplink'), uplink: ref, name: z.string().optional(), ...uplinkFields }),
+  z.object({ op: z.literal('remove'), kind: z.enum(['room', 'item', 'device', 'person', 'service', 'site', 'tunnel', 'uplink']), target: ref }).describe('Entfernt das Objekt samt Kabeln, bei Möbeln und Schränken auch die Geräte darin, bei Standorten alles dort'),
 ]);
 export type Operation = z.infer<typeof Operation>;
 
@@ -112,6 +133,28 @@ export function findItem(doc: Doc, r: string): Item {
 }
 export const findService = (doc: Doc, r: string) =>
   pick(doc.services, r, 'Dienst', (x) => x.name, (x) => `auf ${findDevice(doc, x.deviceId).name}`);
+export const findSite = (doc: Doc, r: string) => pick(siteList(doc), r, 'Standort', (x) => x.name, (x) => x.address ?? '');
+export const findTunnel = (doc: Doc, r: string) => pick(doc.tunnels, r, 'Tunnel', (x) => tunnelName(doc, x), (x) => x.type);
+export const findUplink = (doc: Doc, r: string) => pick(doc.uplinks, r, 'Internetleitung', (x) => uplinkName(doc, x), (x) => siteById(doc, x.siteId)?.name ?? '');
+/** Router oder Firewall, sonst der Standort */
+const findEnd = (doc: Doc, r: string) => (doc.devices.some((d) => d.id === r || same(d.name, r)) ? findDevice(doc, r) : findSite(doc, r)).id;
+/** Für neue Räume und Möbel. Beim ersten Standort bleibt das Feld leer. */
+const inSite = (doc: Doc, r?: string) => {
+  const id = r === undefined ? MAIN : findSite(doc, r).id;
+  return id === MAIN ? {} : { siteId: id };
+};
+const siteData = (o: { address?: string; networks?: string[]; lat?: number; lon?: number; note?: string }): Partial<Site> => {
+  const bad = o.networks?.find((n) => !parseNetwork(n));
+  if (bad) return fail(`„${bad}“ ist kein Netz. Schreibe es so: 192.168.1.0/24`);
+  if ((o.lat === undefined) !== (o.lon === undefined)) return fail('lat und lon gehören zusammen.');
+  return { address: o.address, networks: o.networks, lat: o.lat, lon: o.lon, note: o.note };
+};
+function uplinkData(doc: Doc, siteId: string, o: { device?: string; ip?: string; speed?: string; status?: Uplink['status']; note?: string }): Partial<Uplink> {
+  const device = o.device === undefined ? undefined : findDevice(doc, o.device);
+  if (device && (!isGateway(device) || siteOfDevice(doc, device) !== siteId)) return fail(`${device.name} ist kein Router und keine Firewall an diesem Standort.`);
+  return { deviceId: device?.id, ip: o.ip, speed: o.speed, status: o.status, note: o.note };
+}
+
 /** Gerät, Möbel oder Dienst, an dem eine Wartung hängen kann */
 export function findTarget(doc: Doc, r: string): Device | Item | Service | { id: string; name: string } {
   if (r === COMPANY || same(r, WHOLE)) return { id: COMPANY, name: WHOLE };
@@ -143,7 +186,7 @@ export function findPort(doc: Doc, p: { device: string; port?: string }): string
 const SIZE: Record<ItemKind, { w: number; h: number; typeId?: string }> = {
   desk: { w: 160, h: 80 }, outlet: { w: 18, h: 10, typeId: 'outlet-2' }, ap: { w: 24, h: 24, typeId: 'eap670' },
   printer: { w: 60, h: 60, typeId: 'printer' }, rack: { w: 80, h: 80 }, table: { w: 200, h: 100 }, sofa: { w: 170, h: 70 },
-  plant: { w: 50, h: 50 }, cabinet: { w: 120, h: 40 }, kitchen: { w: 300, h: 60 }, tv: { w: 130, h: 12, typeId: 'tv' },
+  plant: { w: 50, h: 50 }, cabinet: { w: 120, h: 40 }, kitchen: { w: 300, h: 60 }, tv: { w: 130, h: 12, typeId: 'tv' }, gateway: { w: 44, h: 30, typeId: 'firewall-desk' },
 };
 const WALL = 15;
 
@@ -164,7 +207,7 @@ function footprint(i: Pick<Item, 'kind' | 'x' | 'y' | 'w' | 'h' | 'rot'>) {
 
 function freeSpot(doc: Doc, room: Room, item: Omit<Item, 'id' | 'x' | 'y'>): { x: number; y: number } {
   const onWall = item.kind === 'outlet';
-  const others = doc.items.filter((i) => (onWall ? i.kind === 'outlet' : i.kind !== 'outlet' && i.kind !== 'ap')).map(footprint);
+  const others = doc.items.filter((i) => siteIdOf(i) === siteIdOf(room) && (onWall ? i.kind === 'outlet' : i.kind !== 'outlet' && i.kind !== 'ap')).map(footprint);
   const gap = onWall ? 30 : 10;
   if (onWall) {
     for (const y of [room.y, room.y + room.h])
@@ -206,14 +249,15 @@ export function run(doc: Doc, o: Operation): string {
   switch (o.op) {
     case 'add_room': {
       if (o.w < 80 || o.h < 80) return fail('Ein Raum braucht mindestens 80 × 80 cm.');
-      doc.rooms.push({ id: uid('r'), name: o.name, x: o.x, y: o.y, w: o.w, h: o.h, floor: o.floor ?? 'carpet' });
+      doc.rooms.push({ id: uid('r'), ...inSite(doc, o.site), name: o.name, x: o.x, y: o.y, w: o.w, h: o.h, floor: o.floor ?? 'carpet' });
       return `Raum ${o.name} angelegt`;
     }
     case 'add_opening': {
       const len = o.width ?? (o.kind === 'door' ? 90 : 160);
-      const at = placeOpening(doc.rooms, o, len);
+      const site = inSite(doc, o.site);
+      const at = placeOpening(sitePlan(doc, siteIdOf(site)).rooms, o, len);
       if (!at) return fail('Türen und Fenster brauchen eine Wand. Lege zuerst einen Raum an.');
-      doc.openings.push({ id: uid('o'), kind: o.kind, len, flip: 0, ...at });
+      doc.openings.push({ id: uid('o'), ...site, kind: o.kind, len, flip: 0, ...at });
       return o.kind === 'door' ? 'Tür angelegt' : 'Fenster angelegt';
     }
     case 'add_person': {
@@ -228,9 +272,13 @@ export function run(doc: Doc, o: Operation): string {
         id: uid('i'), kind: o.kind, name: o.name, ...size, rot: o.rotation ?? 0,
         ...(o.kind === 'rack' ? { rack: { units: o.units ?? 24, purpose: o.purpose ?? 'network' } } : {}),
       };
-      let at: { x: number; y: number };
-      if (o.x !== undefined && o.y !== undefined) at = o.kind === 'outlet' ? placeOutlet(doc.rooms, { x: o.x, y: o.y }) : { x: snap(o.x, 5), y: snap(o.y, 5) };
-      else if (o.room) at = freeSpot(doc, findRoom(doc, o.room), item);
+      let at: { x: number; y: number; siteId?: string };
+      const site = inSite(doc, o.site);
+      if (o.x !== undefined && o.y !== undefined) at = { ...site, ...(o.kind === 'outlet' ? placeOutlet(sitePlan(doc, siteIdOf(site)).rooms, { x: o.x, y: o.y }) : { x: snap(o.x, 5), y: snap(o.y, 5) }) };
+      else if (o.room) {
+        const room = findRoom(doc, o.room);
+        at = { ...freeSpot(doc, room, item), ...(room.siteId && { siteId: room.siteId }) };
+      }
       else return fail(`Für „${o.name}“ fehlt der Raum oder die Position.`);
       doc.items.push({ ...item, ...at });
       if (typeId) doc.devices.push({ id: uid('d'), typeId, name: o.name, itemId: item.id });
@@ -341,9 +389,51 @@ export function run(doc: Doc, o: Operation): string {
       if (!added.length) return fail('Diese Sicherheitsaufgaben sind schon eingeplant, oder es gibt kein passendes Gerät.');
       return `${counted(added.length, 'Sicherheitsaufgabe', 'Sicherheitsaufgaben')} eingeplant: ${[...new Set(added.map((t) => t.title))].join(', ')}`;
     }
+    case 'add_site': {
+      if (siteList(doc).some((s) => same(s.name, o.name))) return fail(`Den Standort „${o.name}“ gibt es schon.`);
+      const site: Site = { id: uid('site'), name: o.name, networks: [], floor: 'Erdgeschoss', trunkY: 200 };
+      assign(site, siteData(o));
+      doc.sites.push(site);
+      return `Standort ${o.name} angelegt`;
+    }
+    case 'update_site': {
+      const { id, name } = findSite(doc, o.site);
+      assign(editSite(doc, id)!, { name: o.name, ...siteData(o) });
+      return `Standort ${name} geändert`;
+    }
+    case 'add_tunnel': {
+      const [a, b] = [findEnd(doc, o.from), findEnd(doc, o.to)];
+      const problem = tunnelProblem(doc, a, b);
+      if (problem) return fail(`${o.from} und ${o.to}: ${problem}`);
+      const t: Tunnel = { id: uid('tu'), a, b, type: o.type, status: o.status ?? 'up' };
+      assign(t, { name: o.name, note: o.note });
+      doc.tunnels.push(t);
+      return `Tunnel ${tunnelName(doc, t)} angelegt`;
+    }
+    case 'update_tunnel': {
+      const t = findTunnel(doc, o.tunnel);
+      const before = tunnelName(doc, t);
+      assign(t, { name: o.name, type: o.type, status: o.status, note: o.note });
+      return `Tunnel ${before} geändert`;
+    }
+    case 'add_uplink': {
+      const site = o.site === undefined ? siteList(doc)[0]! : findSite(doc, o.site);
+      const u: Uplink = { id: uid('up'), siteId: site.id, name: o.name, status: 'up' };
+      assign(u, uplinkData(doc, site.id, o));
+      doc.uplinks.push(u);
+      return `Internetleitung ${o.name} in ${site.name} angelegt`;
+    }
+    case 'update_uplink': {
+      const u = findUplink(doc, o.uplink);
+      const before = uplinkName(doc, u);
+      assign(u, { name: o.name, ...uplinkData(doc, u.siteId, o) });
+      return `Internetleitung ${before} geändert`;
+    }
     case 'remove': {
-      const found = { room: findRoom, item: findItem, device: findDevice, person: findPerson, service: findService }[o.kind](doc, o.target);
-      const before = { devices: doc.devices, services: doc.services, cables: doc.cables.length, tasks: doc.tasks.length };
+      const found = o.kind === 'tunnel' ? { id: findTunnel(doc, o.target).id, name: tunnelName(doc, findTunnel(doc, o.target)) }
+        : { room: findRoom, item: findItem, device: findDevice, person: findPerson, service: findService, site: findSite, uplink: findUplink }[o.kind](doc, o.target);
+      if (found.id === MAIN) return fail('Der erste Standort lässt sich nicht löschen.');
+      const before = { devices: doc.devices, services: doc.services, cables: doc.cables.length, tasks: doc.tasks.length, tunnels: doc.tunnels.length };
       remove(doc, o.kind, found.id);
       // Wer freigibt, soll sehen, was alles mitgeht
       const left = new Set([...doc.devices, ...doc.services].map((d) => d.id));
@@ -351,6 +441,7 @@ export function run(doc: Doc, o: Operation): string {
         ...[...before.devices, ...before.services].filter((d) => !left.has(d.id) && d.id !== found.id).map((d) => d.name),
         counted(before.cables - doc.cables.length, 'Kabel', 'Kabel'),
         counted(before.tasks - doc.tasks.length, 'Wartung', 'Wartungen'),
+        o.kind !== 'tunnel' && counted(before.tunnels - doc.tunnels.length, 'Tunnel', 'Tunnel'),
       ].filter(Boolean);
       return `${found.name} entfernt${also.length ? `, samt ${also.join(', ')}` : ''}`;
     }

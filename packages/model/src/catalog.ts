@@ -195,6 +195,19 @@ export const DEVICE_TYPES: DeviceType[] = [
     ],
   },
   {
+    id: 'firewall-1u',
+    vendor: 'Standard',
+    model: 'Firewall 1 HE',
+    category: 'firewall',
+    units: 1,
+    hint: '2 × WAN, 6 × LAN, 2 × SFP',
+    ports: [
+      ...row(2, 200, 18, 28, (i) => ({ key: `wan${i + 1}`, label: `WAN ${i + 1}`, kind: 'rj45', side: 'front' })),
+      ...row(6, 250, 16, 28, (i) => ({ key: `${i + 1}`, label: `LAN ${i + 1}`, kind: 'rj45', side: 'front' })),
+      ...sfp(2, 7, 370, 28),
+    ],
+  },
+  {
     id: 'oc300',
     vendor: 'TP-Link',
     model: 'Omada OC300',
@@ -263,6 +276,28 @@ export const DEVICE_TYPES: DeviceType[] = [
     hint: 'Mit Netzwerkkarte',
     ports: rearNics(1, 40, false),
   },
+  {
+    id: 'firewall-desk',
+    vendor: 'Standard',
+    model: 'Kleine Firewall',
+    category: 'firewall',
+    units: 0,
+    ports: [
+      { key: 'wan', label: 'WAN', kind: 'rj45', side: 'front', x: 0, y: 0 },
+      ...row(4, 20, 16, 0, (i) => ({ key: `${i + 1}`, label: `LAN ${i + 1}`, kind: 'rj45', side: 'front' })),
+    ],
+  },
+  {
+    id: 'router-desk',
+    vendor: 'Standard',
+    model: 'Router mit WLAN',
+    category: 'router',
+    units: 0,
+    ports: [
+      { key: 'wan', label: 'WAN', kind: 'rj45', side: 'front', x: 0, y: 0 },
+      ...row(4, 20, 16, 0, (i) => ({ key: `${i + 1}`, label: `LAN ${i + 1}`, kind: 'rj45', side: 'front' })),
+    ],
+  },
   { id: 'pc', vendor: 'Standard', model: 'PC', category: 'pc', units: 0, ports: single() },
   { id: 'laptop', vendor: 'Standard', model: 'Notebook mit Dock', category: 'laptop', units: 0, ports: single() },
   { id: 'phone', vendor: 'Standard', model: 'IP-Telefon', category: 'phone', units: 0, ports: single() },
@@ -283,6 +318,7 @@ export function deviceType(id: string): DeviceType {
 export const CATEGORY_LABEL: Record<Category, string> = {
   switch: 'Switch',
   router: 'Router',
+  firewall: 'Firewall',
   controller: 'Controller',
   patch: 'Patchfeld',
   server: 'Server',

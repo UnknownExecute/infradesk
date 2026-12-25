@@ -75,9 +75,9 @@ export function farEnd(doc: Doc, port: string): PortRef | undefined {
 export const itemOf = (doc: Doc, device: Device): Item | undefined =>
   doc.items.find((i) => i.id === device.itemId);
 
-export function roomOf(doc: Doc, item: { x: number; y: number }) {
+export function roomOf(doc: Doc, item: { x: number; y: number; siteId?: string }) {
   return doc.rooms.find(
-    (r) => item.x >= r.x && item.x <= r.x + r.w && item.y >= r.y && item.y <= r.y + r.h,
+    (r) => r.siteId === item.siteId && item.x >= r.x && item.x <= r.x + r.w && item.y >= r.y && item.y <= r.y + r.h,
   );
 }
 
@@ -92,11 +92,12 @@ export function deviceLabel(doc: Doc, device: Device) {
   return person ? `${device.name} (${person.name})` : device.name;
 }
 
-const INFRA = new Set(['switch', 'router']);
+const GATEWAY = new Set(['router', 'firewall']);
+const INFRA = new Set(['switch', ...GATEWAY]);
 
 /**
  * Geräte, die keine Verbindung mehr zum Router haben, wenn `failed` ausfällt.
- * Ohne Router im Plan zählt jeder verbleibende Switch als Ausgangspunkt.
+ * An Standorten ohne Router zählt jeder verbleibende Switch als Ausgangspunkt.
  */
 export function outage(doc: Doc, failed: string): Set<string> {
   const reach = (without?: string) => {
@@ -113,9 +114,10 @@ export function outage(doc: Doc, failed: string): Set<string> {
     }
     const category = (id: string) =>
       deviceType(doc.devices.find((d) => d.id === id)!.typeId).category;
-    const hasRouter = doc.devices.some((d) => deviceType(d.typeId).category === 'router');
+    const site = (d: Device) => itemOf(doc, d)?.siteId;
+    const routed = new Set(doc.devices.filter((d) => GATEWAY.has(category(d.id))).map(site));
     const queue = doc.devices
-      .filter((d) => d.id !== without && category(d.id) === (hasRouter ? 'router' : 'switch'))
+      .filter((d) => d.id !== without && (routed.has(site(d)) ? GATEWAY.has(category(d.id)) : category(d.id) === 'switch'))
       .map((d) => d.id);
     const seen = new Set(queue);
     while (queue.length) {

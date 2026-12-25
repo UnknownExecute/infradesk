@@ -1,6 +1,7 @@
 import { deviceType } from './catalog';
 import { cableAt, freeAt, resolvePort, splitPort } from './graph';
 import { withChildren } from './services';
+import { MAIN, siteIdOf, siteOfDevice } from './sites';
 import type { Cable, Check, Doc } from './types';
 
 /** Fachliche Änderungen am Plan, gleich für Oberfläche und KI. */
@@ -28,6 +29,13 @@ const dropServices = (doc: Doc, ids: Set<string>) => {
 
 const dropDevices = (doc: Doc, ids: Set<string>) => {
   const gone = (port: string) => ids.has(splitPort(port)[0]);
+  // Der Tunnel bleibt und endet vorerst am Standort
+  for (const t of doc.tunnels)
+    for (const end of ['a', 'b'] as const) {
+      const device = ids.has(t[end]) && doc.devices.find((d) => d.id === t[end]);
+      if (device) t[end] = siteOfDevice(doc, device);
+    }
+  for (const u of doc.uplinks) if (u.deviceId && ids.has(u.deviceId)) delete u.deviceId;
   keepHistory(doc, doc.devices.filter((d) => ids.has(d.id)));
   doc.devices = doc.devices.filter((d) => !ids.has(d.id));
   doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
@@ -36,11 +44,22 @@ const dropDevices = (doc: Doc, ids: Set<string>) => {
   for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
 };
 
-export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service';
+export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink';
 
 /** Entfernt ein Objekt samt allem, was ohne es nicht bestehen kann. */
 export function remove(doc: Doc, type: Removable, id: string) {
-  if (type === 'item') {
+  if (type === 'site') {
+    // Der erste Standort ist der Plan selbst
+    if (id === MAIN) return;
+    for (const i of doc.items.filter((x) => siteIdOf(x) === id)) remove(doc, 'item', i.id);
+    doc.rooms = doc.rooms.filter((x) => siteIdOf(x) !== id);
+    doc.openings = doc.openings.filter((x) => siteIdOf(x) !== id);
+    doc.uplinks = doc.uplinks.filter((u) => u.siteId !== id);
+    doc.tunnels = doc.tunnels.filter((t) => t.a !== id && t.b !== id);
+    doc.sites = doc.sites.filter((s) => s.id !== id);
+  } else if (type === 'tunnel') doc.tunnels = doc.tunnels.filter((t) => t.id !== id);
+  else if (type === 'uplink') doc.uplinks = doc.uplinks.filter((u) => u.id !== id);
+  else if (type === 'item') {
     dropDevices(doc, new Set(doc.devices.filter((d) => d.itemId === id).map((d) => d.id)));
     keepHistory(doc, doc.items.filter((i) => i.id === id));
     doc.items = doc.items.filter((i) => i.id !== id);
@@ -58,7 +77,7 @@ export function remove(doc: Doc, type: Removable, id: string) {
 }
 
 const PREFIX: Partial<Record<string, string>> = {
-  switch: 'SW', router: 'RT', server: 'SRV', nas: 'NAS', ups: 'USV', pc: 'PC', laptop: 'NB', phone: 'TEL',
+  switch: 'SW', router: 'RT', firewall: 'FW', server: 'SRV', nas: 'NAS', ups: 'USV', pc: 'PC', laptop: 'NB', phone: 'TEL',
   printer: 'DR', ap: 'AP', tv: 'TV',
 };
 
@@ -91,6 +110,7 @@ export function connectProblem(doc: Doc, a: string, b: string): string | undefin
   const pb = resolvePort(doc, b);
   if (!pa || !pb) return 'Diesen Port gibt es nicht mehr.';
   if (pa.device.id === pb.device.id) return 'Beide Ports gehören zum selben Gerät.';
+  if (siteOfDevice(doc, pa.device) !== siteOfDevice(doc, pb.device)) return 'Die Geräte stehen an verschiedenen Standorten. Dafür gibt es Tunnel.';
   if ((pa.def.kind === 'sfp') !== (pb.def.kind === 'sfp'))
     return 'SFP und RJ45 passen nicht zusammen.';
   if (cableAt(doc, a) || cableAt(doc, b)) return 'An diesem Port steckt schon ein Kabel.';

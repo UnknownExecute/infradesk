@@ -1,8 +1,8 @@
 import { Download, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/model';
-import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '@infradesk/model';
-import { addPerson, removeSelection, showDevice, useStore } from '../model/store';
+import { cableAt, deviceLabel, itemOf, personOf, resolvePort, placeName, trace, type PortRef } from '@infradesk/model';
+import { addPerson, removeSelection, showDevice, showItem, useStore } from '../model/store';
 import type { Cable, Doc, Task } from '@infradesk/model';
 import { NetworkTab } from './network';
 import { EvidenceTab, SecurityTab } from './security';
@@ -172,7 +172,7 @@ function DeviceTable({ tabs }: { tabs: ReactNode }) {
         device,
         type,
         place: item ? `${item.name === device.name ? '' : item.name}${device.unit !== undefined ? `, HE ${device.unit}` : ''}`.replace(/^, /, '') : '',
-        room: item ? (roomOf(doc, item)?.name ?? '') : '',
+        room: item ? (placeName(doc, item) ?? '') : '',
         person: personOf(doc, device)?.name ?? '',
         ports: type.ports.filter((p) => p.side === 'front' || !p.through),
       };
@@ -253,8 +253,8 @@ export function PeopleView() {
               <td className={TD}>{edit('phone', 'Telefon')}</td>
               <td className={TD}>
                 {desk ? (
-                  <button type="button" className="py-1 text-left font-medium underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan', selection: { type: 'item', id: desk.id }, traced: tracePortOf(doc, desk), outageId: undefined })}>
-                    {desk.name}, {roomOf(doc, desk)?.name}
+                  <button type="button" className="py-1 text-left font-medium underline underline-offset-4" onClick={() => showItem(desk.id, {traced: tracePortOf(doc, desk), outageId: undefined })}>
+                    {desk.name}, {placeName(doc, desk)}
                   </button>
                 ) : (
                   <span className="inline-block py-1 text-soft">kein Platz</span>

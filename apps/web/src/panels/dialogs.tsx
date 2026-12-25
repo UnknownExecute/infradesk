@@ -1,9 +1,9 @@
 import { Check, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { CATEGORY_LABEL, COMPANY, WHOLE, fromTemplate, securityTemplate, type Check as Proof, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
+import { CATEGORY_LABEL, COMPANY, TUNNEL_LABEL, placeName, siteList, tunnelName, WHOLE, fromTemplate, securityTemplate, type Check as Proof, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
 import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
 import { connectProblem } from '@infradesk/model';
-import { connect, finishTask, showDevice, useStore } from '../model/store';
+import { connect, finishTask, showDevice, showItem, useStore } from '../model/store';
 import type { Doc, Task } from '@infradesk/model';
 import { tracePortOf } from '../plan/geometry';
 import { TEMPLATE_OPTIONS } from '../views/security';
@@ -24,7 +24,7 @@ export function openTarget(id: string) {
   if (doc.services.some((s) => s.id === id)) return useStore.setState({ serviceId: id });
   const item = doc.items.find((i) => i.id === id);
   if (item?.rack) useStore.setState({ view: 'rack', rackId: id, selection: undefined, traced: undefined });
-  else if (item) useStore.setState({ view: 'plan', selection: { type: 'item', id } });
+  else if (item) showItem(id);
 }
 
 export function ConnectDialog({ from }: { from: string }) {
@@ -42,7 +42,7 @@ export function ConnectDialog({ from }: { from: string }) {
         const itemRoom = item && roomOf(doc, item);
         return {
           device,
-          where: [item?.name !== device.name && item?.name, itemRoom?.name].filter(Boolean).join(', '),
+          where: [item?.name !== device.name && item?.name, item && placeName(doc, item)].filter(Boolean).join(', '),
           near: item && here ? (itemRoom === room ? 0 : 1e5) + Math.hypot(item.x - here.x, item.y - here.y) : 1e9,
           ports: deviceType(device.typeId).ports
             // Vom Schreibtisch aus steckt niemand hinten am Patchfeld
@@ -88,11 +88,11 @@ export function SearchDialog() {
       return {
         id: p.id,
         title: p.name,
-        info: [p.role, desk ? `${desk.name}, ${roomOf(doc, desk)?.name ?? ''}` : 'ohne Platz'].filter(Boolean).join(', '),
+        info: [p.role, desk ? `${desk.name}, ${placeName(doc, desk) ?? ''}` : 'ohne Platz'].filter(Boolean).join(', '),
         hay: `${p.name} ${p.role} ${p.phone ?? ''}`,
         go: () =>
           desk
-            ? useStore.setState({ view: 'plan', editing: false, selection: { type: 'item', id: desk.id }, traced: tracePortOf(doc, desk), outageId: undefined })
+            ? showItem(desk.id, { editing: false, traced: tracePortOf(doc, desk), outageId: undefined })
             : useStore.setState({ view: 'people' }),
       };
     });
@@ -119,7 +119,15 @@ export function SearchDialog() {
       hay: `${s.name} ${SERVICE_LABEL[s.kind]} ${serviceSoftware(s)} ${s.ip ?? ''} ${s.url ?? ''} ${s.note ?? ''}`,
       go: () => useStore.setState({ view: 'services', serviceId: s.id }),
     }));
-    return [...people, ...racks, ...devices, ...services];
+    const sites = siteList(doc).map((s) => ({
+      id: s.id, title: s.name, info: ['Standort', s.address].filter(Boolean).join(', '), hay: `${s.name} standort ${s.address ?? ''} ${s.networks.join(' ')}`,
+      go: () => useStore.setState({ view: 'sites', selection: { type: 'site', id: s.id } }),
+    }));
+    const tunnels = doc.tunnels.map((t) => ({
+      id: t.id, title: tunnelName(doc, t), info: `Tunnel, ${TUNNEL_LABEL[t.type]}`, hay: `${tunnelName(doc, t)} tunnel vpn ${TUNNEL_LABEL[t.type]} ${t.note ?? ''}`,
+      go: () => useStore.setState({ view: 'sites', selection: { type: 'tunnel', id: t.id } }),
+    }));
+    return [...people, ...sites, ...tunnels, ...racks, ...devices, ...services];
   }, [doc]);
   const hits = all.filter((x) => norm(query).split(/\s+/).every((w) => norm(x.hay).includes(w))).slice(0, 40);
   const pick = (i: number) => {

@@ -4,6 +4,8 @@ export type FloorKind = 'oak' | 'carpet' | 'tile' | 'concrete';
 
 export interface Room {
   id: string;
+  /** Fehlt beim ersten Standort */
+  siteId?: string;
   name: string;
   x: number;
   y: number;
@@ -14,6 +16,7 @@ export interface Room {
 
 export interface Opening {
   id: string;
+  siteId?: string;
   kind: 'door' | 'window';
   /** Mittelpunkt auf der Wand */
   x: number;
@@ -35,10 +38,13 @@ export type ItemKind =
   | 'plant'
   | 'cabinet'
   | 'kitchen'
-  | 'tv';
+  | 'tv'
+  /** Router oder Firewall, die frei im Raum stehen */
+  | 'gateway';
 
 export interface Item {
   id: string;
+  siteId?: string;
   kind: ItemKind;
   name: string;
   x: number;
@@ -62,6 +68,7 @@ export interface Person {
 export type Category =
   | 'switch'
   | 'router'
+  | 'firewall'
   | 'controller'
   | 'patch'
   | 'server'
@@ -189,12 +196,63 @@ export interface Service {
   note?: string;
 }
 
+export interface Site {
+  id: string;
+  name: string;
+  address?: string;
+  /** Lage auf der Karte */
+  lat?: number;
+  lon?: number;
+  /** Drehung des Plans auf der Karte in Grad */
+  turn?: number;
+  /** Lage im Schema */
+  x?: number;
+  y?: number;
+  /** IP-Bereiche wie 192.168.1.0/24 */
+  networks: string[];
+  /** Etage und Kabeltrasse. Beim ersten Standort stehen sie im Plan selbst. */
+  floor?: string;
+  trunkY?: number;
+  note?: string;
+}
+
+export type LinkStatus = 'up' | 'down' | 'planned';
+export type TunnelType = 'ipsec' | 'wireguard' | 'openvpn' | 'sdwan' | 'line' | 'other';
+
+/** Verbindung zwischen zwei Standorten. Schlüssel und Passwörter gehören nicht hierher. */
+export interface Tunnel {
+  id: string;
+  name?: string;
+  /** Router oder Firewall, ersatzweise der Standort */
+  a: string;
+  b: string;
+  type: TunnelType;
+  status: LinkStatus;
+  note?: string;
+}
+
+/** Internetleitung eines Standorts */
+export interface Uplink {
+  id: string;
+  siteId: string;
+  name: string;
+  /** Router oder Firewall, an der sie endet */
+  deviceId?: string;
+  ip?: string;
+  speed?: string;
+  status: LinkStatus;
+  note?: string;
+}
+
 export interface Doc {
   version: 1;
   company: string;
   floor: string;
   /** Waagrechte Hauptkabeltrasse im Plan */
   trunkY: number;
+  sites: Site[];
+  tunnels: Tunnel[];
+  uplinks: Uplink[];
   rooms: Room[];
   openings: Opening[];
   items: Item[];

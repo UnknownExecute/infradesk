@@ -1,7 +1,8 @@
 import { Cable as CableIcon, Copy, FlipHorizontal2, Plus, RotateCw, Trash2, Unplug, X, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '@infradesk/model';
-import { lostServices } from '@infradesk/model';
+import { isGateway, lostServices, placeName, siteById, siteList, siteOfDevice } from '@infradesk/model';
+import { GatewayLinks, SiteOutage, SitePanel, TunnelPanel, UplinkPanel } from '../sites/SitePanels';
 import { addService, isHost, ServiceList } from '../views/services';
 import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '@infradesk/model';
 import { today, uid } from '@infradesk/model';
@@ -14,7 +15,7 @@ import { Button, dueText, dueTone, Field, formatDate, IconButton } from '../ui/k
 const update = (fn: Parameters<ReturnType<typeof useStore.getState>['update']>[0], tag?: string) =>
   useStore.getState().update(fn, tag);
 
-const Section = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
+export const Section = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
   <section className="border-t border-line px-4 py-3">
     <div className="mb-2 flex min-h-7 items-center justify-between">
       <h3 className="text-sm font-semibold">{title}</h3>
@@ -24,7 +25,7 @@ const Section = ({ title, action, children }: { title: string; action?: ReactNod
   </section>
 );
 
-function Shell({ kicker, title, onRename, children, footer }: { kicker: string; title: string; onRename?: (v: string) => void; children: ReactNode; footer?: ReactNode }) {
+export function Shell({ kicker, title, onRename, children, footer }: { kicker: string; title: string; onRename?: (v: string) => void; children: ReactNode; footer?: ReactNode }) {
   return (
     <aside
       aria-label="Details"
@@ -55,14 +56,14 @@ function Shell({ kicker, title, onRename, children, footer }: { kicker: string; 
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4 py-1 text-sm">
     <dt className="shrink-0 text-soft">{label}</dt>
     <dd className="min-w-0 text-right break-words">{children}</dd>
   </div>
 );
 
-const LinkButton = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
+export const LinkButton = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
   <button type="button" onClick={onClick} className="text-right font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
     {children}
   </button>
@@ -178,7 +179,7 @@ function DevicePanel({ device }: { device: Device }) {
   const lost = outageId === device.id ? [...outage(doc, device.id)] : [];
   const people = new Set(lost.map((id) => personOf(doc, doc.devices.find((d) => d.id === id)!)?.name).filter(Boolean));
   const ports = type.ports.filter((p) => p.side === 'front' || !p.through);
-  const active = ['switch', 'router'].includes(type.category) || doc.services.some((s) => s.deviceId === device.id);
+  const active = ['switch', 'router', 'firewall'].includes(type.category) || doc.services.some((s) => s.deviceId === device.id);
   const down = outageId === device.id ? lostServices(doc, new Set([device.id, ...lost])) : new Set<string>();
   return (
     <Shell
@@ -213,13 +214,14 @@ function DevicePanel({ device }: { device: Device }) {
               <b>Diese Dienste gehen nicht:</b> {doc.services.filter((s) => down.has(s.id)).map((s) => s.name).join(', ')}
             </p>
           )}
-          <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan' })}>
+          <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan', siteId: siteOfDevice(doc, device) })}>
             Im Raumplan ansehen
           </button>
         </div>
       )}
+      {isGateway(device) && siteList(doc).length > 1 && <SiteOutage id={device.id} />}
       <dl className="px-4 pb-3">
-        <Row label="Standort">
+        <Row label="Steht in">
           {item ? (
             <LinkButton onClick={() => showDevice(device.id)}>
               {item.name}
@@ -229,8 +231,9 @@ function DevicePanel({ device }: { device: Device }) {
             'unbekannt'
           )}
         </Row>
-        {item && <Row label="Raum">{roomOf(doc, item)?.name ?? 'außerhalb'}</Row>}
+        {item && <Row label="Raum">{placeName(doc, item) ?? 'außerhalb'}</Row>}
       </dl>
+      {isGateway(device) && <GatewayLinks device={device} />}
       {ports.length > 0 && (
         <Section title={`Anschlüsse (${ports.filter((p) => cableAt(doc, portId(device.id, p.key))).length} von ${ports.length} belegt)`}>
           <ul>
@@ -281,7 +284,7 @@ function DevicePanel({ device }: { device: Device }) {
 
 const DESK_TYPES = DEVICE_TYPES.filter((t) => ['pc', 'laptop', 'phone', 'printer', 'tv'].includes(t.category));
 const KIND: Record<Item['kind'], string> = {
-  desk: 'Schreibtisch', outlet: 'Netzwerkdose', ap: 'Access Point', printer: 'Drucker', rack: 'Schrank', table: 'Tisch', sofa: 'Sofa', plant: 'Pflanze', cabinet: 'Regal', kitchen: 'Küche', tv: 'Display',
+  desk: 'Schreibtisch', outlet: 'Netzwerkdose', ap: 'Access Point', printer: 'Drucker', rack: 'Schrank', table: 'Tisch', sofa: 'Sofa', plant: 'Pflanze', cabinet: 'Regal', kitchen: 'Küche', tv: 'Display', gateway: 'Firewall oder Router',
 };
 
 function ItemPanel({ item }: { item: Item }) {
@@ -307,7 +310,7 @@ function ItemPanel({ item }: { item: Item }) {
   };
   const duplicate = () => {
     const { id: _id, personId: _p, ...rest } = item;
-    const own = item.kind === 'outlet' ? 'outlet-2' : ['ap', 'printer', 'tv'].includes(item.kind) ? devices[0]?.typeId : undefined;
+    const own = item.kind === 'outlet' ? 'outlet-2' : ['ap', 'printer', 'tv', 'gateway'].includes(item.kind) ? devices[0]?.typeId : undefined;
     addItem({ ...rest, name: `${item.name} Kopie`, x: item.x + (item.rot % 180 ? item.h : item.w) + 20 }, own);
   };
   return (
@@ -537,6 +540,18 @@ export function Inspector() {
     case 'device': {
       const device = doc.devices.find((d) => d.id === sel.id);
       return device ? <DevicePanel key={device.id} device={device} /> : null;
+    }
+    case 'site': {
+      const site = siteById(doc, sel.id);
+      return site ? <SitePanel key={site.id} site={site} /> : null;
+    }
+    case 'tunnel': {
+      const tunnel = doc.tunnels.find((t) => t.id === sel.id);
+      return tunnel ? <TunnelPanel key={tunnel.id} tunnel={tunnel} /> : null;
+    }
+    case 'uplink': {
+      const uplink = doc.uplinks.find((u) => u.id === sel.id);
+      return uplink ? <UplinkPanel key={uplink.id} uplink={uplink} /> : null;
     }
     case 'port':
       return <PortPanel key={sel.id} id={sel.id} />;

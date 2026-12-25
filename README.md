@@ -27,6 +27,14 @@ Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite)
 
 Im Raumplan ziehst du das Kabel mit der Maus von der Netzwerkdose zum Arbeitsplatz. Umgekehrt geht es am Steckersymbol des ausgewählten Möbels, im Modus „Einrichten“ auch bei der Dose. Im Schrank ziehst du von Port zu Port.
 
+## Standorte und Tunnel
+
+Unter „Standorte“ liegen alle Standorte eines Kunden mit Firewalls, Internetanschlüssen und Tunneln, wahlweise als Schema oder auf der Karte. Einen Tunnel ziehst du von Firewall zu Firewall. Den Raumplan öffnest du im Schema mit einem Klick auf den kleinen Grundriss, auf der Karte mit einem Doppelklick auf den Standort. Dort führen die Tunnel zum anderen Standort. „Ausfall durchspielen“ geht auch für Firewalls, Tunnel und Anschlüsse. Gleiche IP-Bereiche an verbundenen Standorten werden gemeldet.
+
+Den Zustand eines Tunnels trägst du selbst ein. Passwörter und Schlüssel gehören nicht in InfraDesk.
+
+Die Karte lädt ihre Bilder von [OpenStreetMap](https://www.openstreetmap.org/copyright), sobald du sie öffnest. OpenStreetMap sieht dabei, welcher Ausschnitt geladen wird. Eine Adresse geht erst dorthin, wenn du „Auf der Karte finden“ drückst. Ohne Internet bleibt das Schema voll nutzbar.
+
 ## KI anbinden
 
 Im Menü oben rechts unter „KI-Zugriff“ legst du je Kunde fest, was die KI darf. Voreinstellung ist „Aus“. Dort steht auch, wie sich Claude Desktop und Claude Code verbinden (MCP unter `/mcp`).
@@ -54,7 +62,7 @@ pnpm test         # Modell und Dienst
 pnpm test:e2e     # Klicktests; einmalig vorher: pnpm --filter @infradesk/web exec playwright install chromium
 ```
 
-Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Server mit leerer Datenbank.
+Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Server. Jede Testdatei legt dort eine eigene Datenbank an.
 
 ## Aufbau
 

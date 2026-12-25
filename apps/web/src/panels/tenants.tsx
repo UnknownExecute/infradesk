@@ -1,3 +1,4 @@
+import { siteById } from '@infradesk/model';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, CloudOff, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -150,7 +151,10 @@ export function NameDialog({ onClose }: { onClose: () => void }) {
 
 export function TenantMenu() {
   const company = useStore((s) => s.doc.company);
-  const floor = useStore((s) => s.doc.floor);
+  const floor = useStore((s) => {
+    const site = s.doc.sites.length > 0 && siteById(s.doc, s.siteId);
+    return s.view === 'sites' ? 'Alle Standorte' : site ? site.name : s.doc.floor;
+  });
   const current = useSync((s) => s.tenantId);
   const { data, refetch } = useQuery({ ...stateQuery, refetchOnWindowFocus: false });
   const [open, setOpen] = useState(false);

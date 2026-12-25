@@ -7,6 +7,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { Db } from '../src/db';
+import { openTestDb } from './database';
 
 process.env.EOL_URL = 'http://127.0.0.1:9';
 let db: Db;
@@ -38,7 +39,7 @@ const use = async (name: string, args: Record<string, unknown> = {}) => {
 };
 
 beforeAll(async () => {
-  db = await Db.open({ url: process.env.TEST_DATABASE_URL });
+  db = await openTestDb();
   app = await createApp(db);
   await app.listen(0, '127.0.0.1');
   origin = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
@@ -75,6 +76,11 @@ describe('Zugriff der KI', () => {
     expect((await use('trace_cable', { customer: 'MCP Muster', device: 'PC-01' })).length).toBeGreaterThan(3);
     expect((await use('simulate_outage', { customer: 'MCP Muster', device: 'SW-01' })).offline_people).toContain('Anna Berger');
     expect((await use('simulate_outage', { customer: 'MCP Muster', device: 'SRV-01' })).services_down).toContain('Warenwirtschaft');
+    const sites = await use('list_sites', { customer: 'MCP Muster' });
+    expect(sites.tunnels[0]).toMatchObject({ type: 'ipsec', from: { site: 'Zentrale Linz', device: 'RT-01' }, to: { site: 'Filiale Graz', device: 'FW-GRZ' } });
+    expect((await use('simulate_outage', { customer: 'MCP Muster', device: 'RT-01' })).sites_cut_off).toEqual(['Filiale Graz', 'Lager Salzburg']);
+    expect((await use('simulate_outage', { customer: 'MCP Muster', tunnel: 'tu-1' })).sites_cut_off).toEqual(['Filiale Graz']);
+    expect((await use('simulate_outage', { customer: 'MCP Muster' })).error).toContain('genau eines');
     expect(JSON.stringify(await use('list_services', { customer: 'MCP Muster' }))).toContain('PostgreSQL');
     expect((await use('get_device', { customer: 'MCP Muster', device: 'SW-99' })).error).toContain('gibt es nicht');
   });

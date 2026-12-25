@@ -10,7 +10,7 @@ export function anchor(item: Item): Pt {
   return { x: item.x - Math.sin(r) * ly, y: item.y + Math.cos(r) * ly };
 }
 
-const rounded = (pts: Pt[], radius = 14) => {
+export const rounded = (pts: Pt[], radius = 14) => {
   const p = pts.filter((q, i) => i === 0 || Math.hypot(q.x - pts[i - 1]!.x, q.y - pts[i - 1]!.y) > 0.5);
   let d = `M${p[0]!.x} ${p[0]!.y}`;
   for (let i = 1; i < p.length - 1; i++) {

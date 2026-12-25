@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { Db } from '../src/db';
+import { openTestDb } from './database';
 import { parseNeighbours, realNetwork, type Network } from '../src/network';
 
 /** Nachgebautes Netz: Adresse, MAC, Ping, offene Ports */
@@ -35,7 +36,7 @@ const scan = async (network = '10.0.1.0/24') => {
 };
 
 beforeAll(async () => {
-  db = await Db.open({ url: process.env.TEST_DATABASE_URL });
+  db = await openTestDb();
   app = await createApp(db, undefined, fake);
   await app.listen(0, '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;

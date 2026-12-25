@@ -1,5 +1,8 @@
-import { AlertTriangle, AppWindow, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Map as MapIcon, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { AlertTriangle, AppWindow, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Globe2, Map as MapIcon, Waypoints, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { MAIN, siteIdOf, siteList, sitePlan, tunnelName } from '@infradesk/model';
+import { changeSite, openPlan } from './sites/actions';
+import { SitesView } from './sites/SitesView';
 import { parseDoc, startEmpty, useStore, type Layer, type View } from './model/store';
 import { NameDialog, SyncStatus, TenantMenu } from './panels/tenants';
 import { AiDialog, PreviewBar, ProposalsButton } from './panels/ai';
@@ -15,6 +18,7 @@ import { ServiceDialog, ServicesView } from './views/services';
 import { CablesView, DevicesView, download, MaintenanceView, PeopleView } from './views/tables';
 
 const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
+  { id: 'sites', label: 'Standorte', icon: Globe2 },
   { id: 'plan', label: 'Raumplan', icon: MapIcon },
   { id: 'rack', label: 'Schränke', icon: Server },
   { id: 'services', label: 'Dienste', icon: AppWindow },
@@ -29,6 +33,7 @@ const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
   { id: 'names', label: 'Namen', icon: Tag },
   { id: 'wifi', label: 'WLAN', icon: Wifi },
   { id: 'service', label: 'Wartung', icon: Wrench },
+  { id: 'links', label: 'Tunnel', icon: Waypoints },
 ];
 
 function Menu() {
@@ -115,7 +120,10 @@ function Menu() {
 function PlanControls() {
   const editing = useStore((s) => s.editing);
   const layers = useStore((s) => s.layers);
-  const doc = useStore((s) => s.doc);
+  const siteId = useStore((s) => s.siteId);
+  const full = useStore((s) => s.doc);
+  const doc = sitePlan(full, siteId);
+  const sites = siteList(full);
   const preview = useStore((s) => s.preview);
   const { set, update, endGesture, say } = useStore.getState();
   return (
@@ -132,17 +140,28 @@ function PlanControls() {
         />
       </div>
       <div className="float flex p-1 max-[799px]:hidden" role="group" aria-label="Ebenen">
-        {LAYERS.map((l) => (
+        {LAYERS.filter((l) => l.id !== 'links' || full.tunnels.length + full.uplinks.length > 0).map((l) => (
           <button key={l.id} type="button" aria-pressed={layers[l.id]} onClick={() => set({ layers: { ...layers, [l.id]: !layers[l.id] } })} className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium hover:bg-sunk ${layers[l.id] ? '' : 'text-soft line-through decoration-1'}`}>
             <l.icon size={16} />
             {l.label}
           </button>
         ))}
       </div>
+      {sites.length > 1 && (
+        <div className="float p-1">
+          <select aria-label="Standort wählen" className="min-h-9 max-w-44 rounded-lg bg-transparent px-2 text-sm font-semibold hover:bg-sunk" value={siteId} onChange={(e) => openPlan(e.target.value)}>
+            {sites.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {editing && (
         <div className="float flex p-1 max-[1199px]:hidden">
           {(['company', 'floor'] as const).map((k) => (
-            <input key={k} aria-label={k === 'company' ? 'Firma' : 'Etage'} className="min-h-9 w-32 rounded-lg bg-transparent px-2 text-sm font-medium hover:bg-sunk" value={doc[k]} onBlur={endGesture} onChange={(e) => update((d) => void (d[k] = e.target.value), k)} />
+            <input key={k} aria-label={k === 'company' ? 'Firma' : 'Etage'} className="min-h-9 w-32 rounded-lg bg-transparent px-2 text-sm font-medium hover:bg-sunk" value={doc[k]} onBlur={endGesture} onChange={(e) => (k === 'floor' && siteId !== MAIN ? changeSite(siteId, { floor: e.target.value }, 'floor') : update((d) => void (d[k] = e.target.value), k))} />
           ))}
         </div>
       )}
@@ -197,12 +216,15 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
   }, [set, undo, redo]);
 
   const overdue = doc.tasks.filter((t) => daysUntil(t.due) < 0).length;
-  const canvas = view === 'plan' || view === 'rack';
-  const failed = doc.devices.find((d) => d.id === outageId);
+  const siteId = useStore((s) => s.siteId);
+  const canvas = view === 'plan' || view === 'rack' || view === 'sites';
+  const failedLink = doc.tunnels.find((t) => t.id === outageId);
+  const failed = failedLink ? `Tunnel ${tunnelName(doc, failedLink)}` : [...doc.devices, ...doc.uplinks].find((d) => d.id === outageId)?.name;
 
   return (
     <div className="relative h-full overflow-hidden">
-      {view === 'plan' && <PlanView fromRack={cameFrom.current} />}
+      {view === 'sites' && <SitesView />}
+      {view === 'plan' && <PlanView key={siteId} fromRack={cameFrom.current} />}
       {view === 'rack' && <RackView />}
       {view === 'services' && <ServicesView />}
       {view === 'cables' && <CablesView />}
@@ -227,11 +249,11 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
               type="button"
               aria-current={view === n.id ? 'page' : undefined}
               title={n.label}
-              onClick={() => set({ view: n.id, ...(n.id === 'plan' || n.id === 'rack' ? {} : { selection: undefined }) })}
+              onClick={() => set({ view: n.id, ...(n.id === 'plan' && view === 'rack' ? { siteId: siteIdOf(doc.items.find((i) => i.id === useStore.getState().rackId)) } : {}), ...((n.id === 'plan' && view !== 'sites') || n.id === 'rack' ? {} : { selection: undefined }) })}
               className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
             >
               <n.icon size={17} />
-              <span className="max-[1199px]:sr-only">{n.label}</span>
+              <span className="max-[1399px]:sr-only">{n.label}</span>
               {n.id === 'maintenance' && overdue > 0 && (
                 <span className="grid size-5 place-items-center rounded-full bg-[#c21d2e] text-[13px] font-semibold text-white" title={`${overdue} überfällig`}>
                   {overdue}
@@ -262,12 +284,12 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
       {view === 'plan' && <PlanControls />}
       {canvas && <Inspector />}
       {(canvas || preview) && (
-        <div className={`pointer-events-none absolute bottom-4 z-10 flex flex-col items-center gap-2 *:pointer-events-auto max-[799px]:right-2 max-[799px]:left-2 ${selection ? 'right-[440px] max-[799px]:bottom-[44dvh]' : 'right-20'} ${view === 'rack' || editing ? 'left-[244px]' : 'left-4'}`}>
+        <div className={`pointer-events-none absolute bottom-4 z-10 flex flex-col items-center gap-2 *:pointer-events-auto max-[799px]:right-2 max-[799px]:left-2 ${selection ? 'right-[440px] max-[799px]:bottom-[44dvh]' : 'right-20'} ${view === 'rack' || (view === 'plan' && editing) ? 'left-[244px]' : 'left-4'}`}>
           {failed ? (
             <div className="float rise flex items-center gap-3 py-2 pr-2 pl-4 text-sm" role="status">
               <AlertTriangle size={18} className="text-bad" />
               <span>
-                Ausfall von <b>{failed.name}</b> wird durchgespielt
+                Ausfall von <b>{failed}</b> wird durchgespielt
               </span>
               <Button onClick={() => set({ outageId: undefined })}>Beenden</Button>
             </div>

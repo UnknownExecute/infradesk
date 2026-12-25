@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { deviceLabel, resolvePort, type Data, type Doc, type Kind } from '@infradesk/model';
+import { deviceLabel, resolvePort, tunnelName, type Tunnel, type Data, type Doc, type Kind } from '@infradesk/model';
 import { useEffect } from 'react';
 import { api } from '../api';
 import { useStore } from '../model/store';
@@ -25,7 +25,7 @@ interface Group {
 
 const KIND: Record<Kind, string> = {
   settings: 'Firma', room: 'Raum', opening: 'Tür oder Fenster', person: 'Person', item: 'Objekt', device: 'Gerät',
-  cable: 'Kabel', service: 'Dienst', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN',
+  cable: 'Kabel', service: 'Dienst', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN', site: 'Standort', tunnel: 'Tunnel', uplink: 'Internetleitung',
 };
 const FIELD: Record<string, string> = {
   company: 'Firma', floor: 'Etage', name: 'Name', role: 'Funktion', email: 'E-Mail', phone: 'Telefon', personId: 'Person',
@@ -33,10 +33,11 @@ const FIELD: Record<string, string> = {
   itemId: 'Standort', color: 'Farbe', type: 'Kabeltyp', length: 'Länge', label: 'Beschriftung', title: 'Titel', due: 'Fälligkeit',
   template: 'Vorlage', target: 'Objekt', parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
   everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN',
+  address: 'Anschrift', networks: 'IP-Bereiche', lat: 'Lage auf der Karte', lon: 'Lage auf der Karte', turn: 'Drehung', status: 'Zustand', speed: 'Geschwindigkeit', a: 'Endpunkt', b: 'Endpunkt', siteId: 'Standort',
   x: 'Position', y: 'Position', trunkY: 'Kabeltrasse', w: 'Größe', h: 'Größe', len: 'Größe', rot: 'Drehung', flip: 'Anschlag', dir: 'Ausrichtung',
 };
 /** Nur bei diesen Feldern sagt der Wert selbst etwas aus */
-const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'mac', 'serial', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan', 'version', 'port', 'url', 'backup', 'product']);
+const SHOW = new Set(['company', 'floor', 'name', 'role', 'email', 'phone', 'ip', 'mac', 'serial', 'bought', 'unit', 'type', 'length', 'label', 'title', 'due', 'vlan', 'version', 'port', 'url', 'backup', 'product', 'address', 'networks', 'speed']);
 
 const port = (doc: Doc, id: string) => {
   const p = resolvePort(doc, id);
@@ -48,6 +49,7 @@ function subject(doc: Doc, { kind, id, before, after }: Entry) {
   if (kind === 'cable') return `Kabel von ${port(doc, d.a as string)} nach ${port(doc, d.b as string)}`;
   if (kind === 'vlan') return `VLAN an ${port(doc, id)}`;
   if (kind === 'history') return `Verlauf von ${targetName(doc, d.targetId as string)}: ${d.text as string}`;
+  if (kind === 'tunnel') return `Tunnel ${tunnelName(doc, d as unknown as Tunnel)}`;
   if (kind === 'settings') return 'Angaben zur Firma';
   const name = (before?.name ?? before?.title ?? d.name ?? d.title) as string | undefined;
   return name ? `${KIND[kind]} ${name}` : KIND[kind];

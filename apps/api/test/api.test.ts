@@ -5,14 +5,15 @@ import { demoDoc, toEntities, type Change, type Doc } from '@infradesk/model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { Db } from '../src/db';
+import { openTestDb } from './database';
 
 let db: Db;
 let app: INestApplication;
 let base: string;
 
-/** Mit TEST_DATABASE_URL laufen dieselben Tests gegen einen PostgreSQL-Server (leere Datenbank). */
+/** Mit TEST_DATABASE_URL laufen dieselben Tests gegen einen PostgreSQL-Server. */
 beforeAll(async () => {
-  db = await Db.open({ url: process.env.TEST_DATABASE_URL });
+  db = await openTestDb();
   app = await createApp(db);
   await app.listen(0, '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;

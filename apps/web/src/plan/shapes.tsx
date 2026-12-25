@@ -250,6 +250,15 @@ export const ItemShape = memo(function ItemShape({
           {[-75, -45].flatMap((x) => [-9, 9].map((y) => <circle key={`${x}${y}`} cx={w / 2 + x} cy={y} r="6.5" fill="none" stroke="#7d8587" />))}
         </>
       );
+    case 'gateway':
+      return (
+        <>
+          <rect x={X + 2} y={Y + 3} width={w} height={h} rx="5" fill="#000" opacity=".2" />
+          <rect x={X} y={Y} width={w} height={h} rx="5" fill="#24292b" stroke="#0e1011" strokeWidth="1.2" />
+          <path d="M0 -9L7.5 -6V0C7.5 5 4 7.6 0 9.4C-4 7.6 -7.5 5 -7.5 0V-6Z" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx={w / 2 - 6} cy={h / 2 - 6} r="1.8" fill={offline ? '#ff5563' : '#4be08e'} />
+        </>
+      );
     case 'tv':
       return (
         <>

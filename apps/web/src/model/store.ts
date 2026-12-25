@@ -1,24 +1,27 @@
 import { create } from 'zustand';
 import {
   cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, toEntities,
-  completeTask, connectProblem, newCable, nextName, remove, today, uid,
+  MAIN, completeTask, connectProblem, siteIdOf, newCable, nextName, remove, today, uid,
   type Check, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
 } from '@infradesk/model';
 
-export type View = 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
-export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service';
+export type View = 'sites' | 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
+export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink';
 export interface Selection {
   type: SelType;
   id: string;
 }
-export type Layer = 'cables' | 'names' | 'wifi' | 'service';
+export type Layer = 'cables' | 'names' | 'wifi' | 'service' | 'links';
+export type SitesMode = 'schema' | 'map';
+
+const SITES_MODE = 'infradesk.sites';
 
 /** Prüft eine Sicherungsdatei. Liefert nur Pläne, die der Server auch annimmt. */
 export function parseDoc(raw: string): Doc | undefined {
   try {
     const d = JSON.parse(raw) as Doc;
     if (d.version !== 1) return undefined;
-    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [] });
+    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [], sites: d.sites ?? [], tunnels: d.tunnels ?? [], uplinks: d.uplinks ?? [] });
     const doc = fromEntities(entities.map((e) => ({ ...e, data: parseEntity(e.kind, e.id, e.data) })));
     return docProblems(doc).length ? undefined : doc;
   } catch {
@@ -44,6 +47,11 @@ interface State {
   future: Doc[];
   tag?: string;
   view: View;
+  /** Standort, dessen Raumplan offen ist */
+  siteId: string;
+  sitesMode: SitesMode;
+  /** Standort, zu dem die Karte einmal fährt */
+  mapFocus?: string;
   rackId?: string;
   selection?: Selection;
   /** Port, dessen Kabelweg hervorgehoben ist */
@@ -74,6 +82,8 @@ interface State {
   select: (selection?: Selection) => void;
   traceFrom: (port?: string) => void;
   openRack: (rackId: string) => void;
+  /** Zeigt die Standorte und merkt sich die gewählte Ansicht. */
+  showSites: (mode: SitesMode, focus?: string) => void;
   say: (text: string) => void;
 }
 
@@ -88,8 +98,10 @@ export const useStore = create<State>()((set, get) => ({
   past: [],
   future: [],
   view: 'plan',
+  siteId: MAIN,
+  sitesMode: localStorage.getItem(SITES_MODE) === 'map' ? 'map' : 'schema',
   editing: false,
-  layers: { cables: true, names: true, wifi: false, service: true },
+  layers: { cables: true, names: true, wifi: false, service: true, links: true },
   cableColor: '#2f7de1',
   searchOpen: false,
 
@@ -123,6 +135,7 @@ export const useStore = create<State>()((set, get) => ({
             past: [...s.past, s.doc],
             future: [],
             view: 'plan',
+            siteId: MAIN,
             rackId: undefined,
             selection: undefined,
             traced: undefined,
@@ -136,7 +149,7 @@ export const useStore = create<State>()((set, get) => ({
       ...(keepView
         ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
         : {
-            doc, tag: undefined, view: 'plan', rackId: undefined, selection: undefined, traced: undefined,
+            doc, tag: undefined, view: 'plan', siteId: MAIN, rackId: undefined, selection: undefined, traced: undefined,
             outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, editing: doc.rooms.length === 0,
           }),
       past: [],
@@ -147,6 +160,10 @@ export const useStore = create<State>()((set, get) => ({
   select: (selection) => set((s) => ({ selection: s.preview && !exists(s.doc, selection) ? undefined : selection })),
   traceFrom: (traced) => set({ traced, outageId: undefined }),
   openRack: (rackId) => set({ view: 'rack', rackId }),
+  showSites: (sitesMode, mapFocus) => {
+    localStorage.setItem(SITES_MODE, sitesMode);
+    set({ view: 'sites', sitesMode, mapFocus });
+  },
   say: (text) => {
     const key = Date.now();
     set({ toast: { text, key } });
@@ -156,7 +173,9 @@ export const useStore = create<State>()((set, get) => ({
 
 const exists = (doc: Doc, sel?: Selection) => {
   if (!sel) return false;
-  const list = { item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services };
+  // Den ersten Standort gibt es immer
+  if (sel.type === 'site' && sel.id === MAIN) return true;
+  const list = { site: doc.sites, tunnel: doc.tunnels, uplink: doc.uplinks, item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services };
   return sel.type === 'port'
     ? !!resolvePort(doc, sel.id)
     : (list[sel.type] as { id: string }[]).some((x) => x.id === sel.id);
@@ -170,7 +189,8 @@ function clean(s: State, doc: Doc): Partial<State> {
     tag: undefined,
     selection: exists(doc, s.selection) ? s.selection : undefined,
     traced: s.traced && resolvePort(doc, s.traced) ? s.traced : undefined,
-    outageId: doc.devices.some((d) => d.id === s.outageId) ? s.outageId : undefined,
+    siteId: doc.sites.some((x) => x.id === s.siteId) ? s.siteId : MAIN,
+    outageId: [...doc.devices, ...doc.tunnels, ...doc.uplinks].some((d) => d.id === s.outageId) ? s.outageId : undefined,
     connectFrom: s.connectFrom && resolvePort(doc, s.connectFrom) ? s.connectFrom : undefined,
     serviceId: doc.services.some((x) => x.id === s.serviceId) ? s.serviceId : undefined,
     ...(rackGone ? { rackId: undefined, view: 'plan' as const } : {}),
@@ -181,6 +201,9 @@ function clean(s: State, doc: Doc): Partial<State> {
 
 const st = () => useStore.getState();
 
+/** Neues landet am Standort, dessen Plan offen ist */
+const here = () => (st().siteId === MAIN ? {} : { siteId: st().siteId });
+
 export function removeSelection(sel: Selection) {
   if (sel.type === 'port') return;
   const { type, id } = sel;
@@ -189,17 +212,17 @@ export function removeSelection(sel: Selection) {
 }
 
 export const addRoom = (room: Omit<Room, 'id'>) => {
-  const r = { ...room, id: uid('r') };
+  const r = { ...room, ...here(), id: uid('r') };
   st().update((d) => void d.rooms.push(r));
   st().select({ type: 'room', id: r.id });
 };
 export const addOpening = (o: Omit<Opening, 'id'>) => {
-  const n = { ...o, id: uid('o') };
+  const n = { ...o, ...here(), id: uid('o') };
   st().update((d) => void d.openings.push(n));
   st().select({ type: 'opening', id: n.id });
 };
 export const addItem = (item: Omit<Item, 'id'>, typeId?: string) => {
-  const n = { ...item, id: uid('i') };
+  const n = { ...item, ...here(), id: uid('i') };
   st().update((d) => {
     d.items.push(n);
     if (typeId) d.devices.push({ id: uid('d'), typeId, name: n.name, itemId: n.id });
@@ -258,9 +281,16 @@ export function showDevice(deviceId: string, port?: string) {
   const first = deviceType(device.typeId).ports.find((p) => cableAt(doc, portId(device.id, p.key)));
   useStore.setState({
     view: item?.rack ? 'rack' : 'plan',
+    siteId: siteIdOf(item),
     ...(item?.rack ? { rackId: item.id } : {}),
     selection: port ? { type: 'port', id: port } : { type: 'device', id: device.id },
     ...(port ? { traced: port } : item?.rack ? {} : { traced: first ? portId(device.id, first.key) : undefined }),
     outageId: undefined,
   });
+}
+
+/** Öffnet den Raumplan an dem Standort, an dem dieses Möbel steht, und wählt es aus. */
+export function showItem(itemId: string, more: Partial<State> = {}) {
+  const item = st().doc.items.find((i) => i.id === itemId);
+  if (item) useStore.setState({ view: 'plan', siteId: siteIdOf(item), selection: { type: 'item', id: itemId }, ...more });
 }

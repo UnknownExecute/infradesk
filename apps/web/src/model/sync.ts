@@ -1,4 +1,4 @@
-import { applyChanges, confirm, diff, entityKey, outdated, type Confirmed, type Doc } from '@infradesk/model';
+import { MAIN, applyChanges, confirm, diff, entityKey, outdated, type Confirmed, type Doc } from '@infradesk/model';
 import { create } from 'zustand';
 import { ApiError, api, type Proposal } from '../api';
 import { useStore } from './store';
@@ -127,7 +127,11 @@ export async function preview(p: Proposal): Promise<boolean> {
   const rack = racks.size === 1 ? doc.items.find((i) => i.rack && racks.has(i.id)) : undefined;
   const only = (kind: string) => p.changes.every((c) => c.kind === kind);
   const drawn = p.changes.some((c) => c.kind === 'room' || c.kind === 'opening' || (c.kind === 'item' && c.id !== rack?.id));
-  useStore.setState(only('service') ? { view: 'services' } : only('task') ? { view: 'maintenance' } : rack && !drawn ? { view: 'rack', rackId: rack.id } : { view: 'plan' });
+  const links = ['site', 'tunnel', 'uplink'];
+  const between = p.changes.some((c) => links.includes(c.kind));
+  const first = p.changes.map((c) => (c.data ?? {}) as { siteId?: string }).find((_, i) => ['room', 'item', 'opening'].includes(p.changes[i]!.kind));
+  useStore.setState({ siteId: first?.siteId ?? MAIN });
+  useStore.setState(between && !p.changes.some((c) => c.kind === 'room') ? { view: 'sites' } : only('service') ? { view: 'services' } : only('task') ? { view: 'maintenance' } : rack && !drawn ? { view: 'rack', rackId: rack.id } : { view: 'plan' });
   return true;
 }
 

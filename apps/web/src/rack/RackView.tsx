@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '@infradesk/model';
+import { siteById, siteIdOf, siteList, CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '@infradesk/model';
 import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '@infradesk/model';
 import { connectProblem, firstFree } from '@infradesk/model';
 import { addDevice, connect, removeSelection, useStore } from '../model/store';
@@ -132,7 +132,8 @@ export function RackView() {
   const { ref, cam, fit, toWorld, startPan, zoomBy, multi } = usePanZoom(0.25, 7);
 
   const racks = doc.items.filter((i) => i.rack);
-  const rack = racks.find((i) => i.id === rackId) ?? racks[0];
+  const siteId = useStore((s) => s.siteId);
+  const rack = racks.find((i) => i.id === rackId) ?? racks.find((i) => siteIdOf(i) === siteId) ?? racks[0];
   const units = rack?.rack?.units ?? 0;
 
   const fitAll = useCallback(
@@ -172,7 +173,7 @@ export function RackView() {
       const s = useStore.getState();
       if (e.key === 'Escape') {
         if (s.selection || s.traced || s.outageId) set({ selection: undefined, traced: undefined, outageId: undefined });
-        else set({ view: 'plan' });
+        else set({ view: 'plan', siteId: siteIdOf(s.doc.items.find((i) => i.id === s.rackId)) });
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && s.selection?.type === 'cable') removeSelection(s.selection);
     };
@@ -522,7 +523,7 @@ export function RackView() {
 
       <div className="absolute top-[68px] left-4 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2">
         <div className="float flex items-center gap-1 p-1">
-          <Button variant="ghost" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', selection: undefined })}>
+          <Button variant="ghost" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', siteId: siteIdOf(rack), selection: undefined })}>
             Raumplan
           </Button>
           <select
@@ -534,6 +535,7 @@ export function RackView() {
             {racks.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.name}
+                {siteList(doc).length > 1 && ` (${siteById(doc, siteIdOf(r))?.name})`}
               </option>
             ))}
           </select>

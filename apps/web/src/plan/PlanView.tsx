@@ -1,6 +1,6 @@
 import { Minus, Plus, Maximize } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { freePorts, outage, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
+import { MAIN, editSite, freePorts, outage, siteImpact, sitePlan, placeOpening, placeOutlet, roomOf, snap, snapEdge, splitPort, trace, type Pt } from '@infradesk/model';
 import {
   addItem,
   addOpening,
@@ -13,6 +13,7 @@ import type { Item, Opening, Room } from '@infradesk/model';
 import { dueTone, IconButton, MARK } from '../ui/kit';
 import { drag, usePanZoom, type Box, type Insets } from '../ui/usePanZoom';
 import { anchor, bounds, routes, tracePortOf } from './geometry';
+import { Portals, withPortals } from './Portals';
 import { PlugDialog, plugIn, type Plug } from './PlugDialog';
 import { PlanLibrary, type Tool } from './PlanLibrary';
 import { initials, ItemShape, OpeningShape, Patterns, RoomFloor, RoomShade, WALL } from './shapes';
@@ -27,7 +28,7 @@ export const insetsFor = (panel: boolean, library: boolean): Insets => {
 const rackBox = (i: Item): Box => ({ x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h });
 
 /** Möbel, von denen sich ein Kabel ziehen lässt */
-const PLUGS = new Set<Item['kind']>(['desk', 'outlet', 'ap', 'printer', 'tv']);
+const PLUGS = new Set<Item['kind']>(['desk', 'outlet', 'ap', 'printer', 'tv', 'gateway']);
 
 type Ghost =
   | { kind: 'item'; item: Omit<Item, 'id'> }
@@ -45,7 +46,9 @@ const HANDLES = [
 ] as const;
 
 export function PlanView({ fromRack }: { fromRack?: string }) {
-  const doc = useStore((s) => s.doc);
+  const full = useStore((s) => s.doc);
+  const siteId = useStore((s) => s.siteId);
+  const doc = useMemo(() => sitePlan(full, siteId), [full, siteId]);
   const { selection, traced, editing, layers, outageId, set, select, traceFrom, update, endGesture } =
     useStore.getState();
   // einzeln abonnieren, damit nur echte Änderungen neu zeichnen
@@ -67,7 +70,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
   const fitAll = useCallback(
     (ms = 420) => {
       const s = useStore.getState();
-      return fit(bounds(s.doc), insetsFor(!!s.selection, s.editing), ms);
+      return fit(withPortals(s.doc, s.siteId, s.layers.links), insetsFor(!!s.selection, s.editing), ms);
     },
     [fit],
   );
@@ -102,6 +105,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
     const lost = outage(doc, outageId);
     return new Set(doc.devices.filter((d) => lost.has(d.id) || d.id === outageId).map((d) => d.itemId));
   }, [doc, outageId]);
+  const impact = useMemo(() => (outageId ? siteImpact(full, outageId) : undefined), [full, outageId]);
   const badges = useMemo(() => {
     const map = new Map<string, 'bad' | 'warn'>();
     for (const t of doc.tasks) {
@@ -202,7 +206,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         const at = { x: item.x + p.x - start.x, y: item.y + p.y - start.y };
         update((d) => {
           const it = d.items.find((i) => i.id === item.id);
-          if (it) Object.assign(it, item.kind === 'outlet' ? placeOutlet(d.rooms, at) : { x: snap(at.x, 5), y: snap(at.y, 5) });
+          if (it) Object.assign(it, item.kind === 'outlet' ? placeOutlet(sitePlan(d, siteId).rooms, at) : { x: snap(at.x, 5), y: snap(at.y, 5) });
         }, tag);
       },
       end: endGesture,
@@ -222,7 +226,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         const p = toWorld(ev.clientX, ev.clientY);
         update((d) => {
           const it = d.openings.find((x) => x.id === o.id);
-          if (it) Object.assign(it, placeOpening(d.rooms, p, o.len));
+          if (it) Object.assign(it, placeOpening(sitePlan(d, siteId).rooms, p, o.len));
         }, tag);
       },
       end: endGesture,
@@ -232,7 +236,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
   const moveRoom = (e: React.PointerEvent, room: Room) => {
     const start = toWorld(e.clientX, e.clientY);
     const tag = `room-${room.id}-${e.timeStamp}`;
-    const base = useStore.getState().doc;
+    const base = sitePlan(useStore.getState().doc, siteId);
     const inside = new Set(base.items.filter((i) => roomOf(base, i)?.id === room.id).map((i) => i.id));
     const onEdge = (r: Room, o: Opening) =>
       o.dir === 'h'
@@ -279,8 +283,9 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
         const p = toWorld(ev.clientX, ev.clientY);
         update((d) => {
           const r = d.rooms.find((x) => x.id === room.id)!;
-          const px = snapEdge(p.x, d.rooms, 'x', room.id);
-          const py = snapEdge(p.y, d.rooms, 'y', room.id);
+          const { rooms } = sitePlan(d, siteId);
+          const px = snapEdge(p.x, rooms, 'x', room.id);
+          const py = snapEdge(p.y, rooms, 'y', room.id);
           if (hx < 0) {
             r.x = Math.min(px, room.x + room.w - MIN);
             r.w = room.x + room.w - r.x;
@@ -301,7 +306,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
     drag(e, {
       move: (ev) => {
         const y = snap(toWorld(ev.clientX, ev.clientY).y);
-        update((d) => void (d.trunkY = y), tag);
+        update((d) => void ((siteId === MAIN ? d : editSite(d, siteId)!).trunkY = y), tag);
       },
       end: endGesture,
     });
@@ -595,6 +600,8 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
             </g>
           )}
 
+          {layers.links && !editing && <Portals full={full} doc={doc} siteId={siteId} impact={impact} failed={outageId} dim={tracing} startPan={startPan} />}
+
           <g pointerEvents="none">
             {doc.items.map((item) => {
               const who = person(item);
@@ -643,7 +650,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
               {cables.filter((r) => preview.marks.has(r.cable.id)).map((r) => (
                 <path key={r.cable.id} d={r.d} stroke={MARK[preview.marks.get(r.cable.id)!]} strokeWidth="6" strokeOpacity=".6" />
               ))}
-              {preview.before.items.filter((i) => !doc.items.some((x) => x.id === i.id)).map((i) => (
+              {sitePlan(preview.before, siteId).items.filter((i) => !doc.items.some((x) => x.id === i.id)).map((i) => (
                 <g key={i.id} data-mark="gone" transform={`translate(${i.x} ${i.y}) rotate(${i.rot})`}>
                   <g opacity=".4">
                     <ItemShape item={i} />
@@ -651,7 +658,7 @@ export function PlanView({ fromRack }: { fromRack?: string }) {
                   <rect x={-i.w / 2 - 6} y={-i.h / 2 - 6} width={i.w + 12} height={i.h + 12} rx="5" stroke={MARK.gone} strokeDasharray={`${8 / k} ${5 / k}`} />
                 </g>
               ))}
-              {preview.before.rooms.filter((r) => !doc.rooms.some((x) => x.id === r.id)).map((r) => (
+              {sitePlan(preview.before, siteId).rooms.filter((r) => !doc.rooms.some((x) => x.id === r.id)).map((r) => (
                 <rect key={r.id} data-mark="gone" x={r.x} y={r.y} width={r.w} height={r.h} stroke={MARK.gone} strokeDasharray={`${8 / k} ${5 / k}`} />
               ))}
             </g>
@@ -770,13 +777,16 @@ export function ZoomBar({
   onZoom,
   onFit,
   shifted,
+  low,
 }: {
   onZoom: (f: number) => void;
   onFit: () => void;
   shifted: boolean;
+  /** Darunter steht noch eine Zeile */
+  low?: boolean;
 }) {
   return (
-    <div className={`float absolute bottom-4 flex flex-col p-1 max-[799px]:hidden ${shifted ? 'right-[372px]' : 'right-4'}`}>
+    <div className={`float absolute ${low ? 'bottom-10' : 'bottom-4'} flex flex-col p-1 max-[799px]:hidden ${shifted ? 'right-[372px]' : 'right-4'}`}>
       <IconButton label="Vergrößern" onClick={() => onZoom(1.35)}>
         <Plus size={18} />
       </IconButton>

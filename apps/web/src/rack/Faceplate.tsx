@@ -65,6 +65,7 @@ function Front({ type, name }: { type: DeviceType; name: string }) {
   switch (type.category) {
     case 'switch':
     case 'router':
+    case 'firewall':
     case 'controller':
       return (
         <>
