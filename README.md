@@ -2,7 +2,7 @@
 
 Bildet die IT einer Firma grafisch ab: Räume, Arbeitsplätze, Schränke, Geräte, Verkabelung und Wartung. Für mehrere Kunden, deren Daten in der Datenbank streng getrennt sind.
 
-Stand: **Stufe 2**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
+Stand: **Stufe 5**. InfraDesk läuft lokal auf einem Computer. Es gibt noch keine Anmeldung, deshalb antwortet der Dienst nur diesem Computer.
 
 ## Starten
 
@@ -29,6 +29,18 @@ Im Menü oben rechts unter „KI-Zugriff“ legst du je Kunde fest, was die KI d
 
 Die KI liest Plan, Kabelwege, Ausfälle und Wartungen. Umbauten legt sie als Vorschlag an, den du in der Vorschau ansiehst und übernimmst oder ablehnst. Hat sich der Plan an derselben Stelle inzwischen geändert, wird der Vorschlag nicht übernommen.
 
+## Dienste
+
+Auf Servern und Speichern lassen sich Betriebssystem, VMs, Container und Dienste eintragen, mit Version, Adresse, Verantwortlichen, Sicherung und Abhängigkeiten. „Ausfall durchspielen“ nennt auch betroffene Dienste. Ob eine Version noch Sicherheitsupdates bekommt, kommt von [endoflife.date](https://endoflife.date). Dorthin geht nur der Name des Produkts.
+
+## Sicherheit und Nachweise
+
+Unter „Wartung“ gibt es wiederkehrende Sicherheitsaufgaben mit Checklisten, angelehnt an Anhang A der ISO/IEC 27001:2022. Abgeschlossene Wartungen bleiben mit Schritten, Ergebnis und Person erhalten, auch wenn das Gerät entfernt wird, und lassen sich drucken. Mängel erzeugen eine Folgeaufgabe.
+
+## Netzwerkscan
+
+Unter „Geräte“, „Im Netz gefunden“. Sucht in privaten Netzen bis 1024 Adressen über Ping, bekannte Ports und MAC-Adressen und vergleicht die Funde mit dem Plan. Der Plan ändert sich nur, wenn du einen Fund übernimmst.
+
 ## Entwickeln
 
 ```
@@ -43,7 +55,7 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.
@@ -52,7 +64,7 @@ Neues Gerät: Eintrag in `packages/model/src/catalog.ts` mit Ports und Positione
 
 ## Geplant
 
-Dienste auf Servern, Wartung nach ISO 27001, Netzwerkscan, Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
+Anbindungen wie Omada und Proxmox. Vor dem Betrieb auf einem Server kommen Anmeldung (Keycloak) und Docker dazu.
 
 ## Tasten
 

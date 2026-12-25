@@ -14,5 +14,5 @@
     "test": "pnpm -r test",
     "test:e2e": "pnpm --filter @infradesk/web test:e2e"
   },
-  "version": "0.3.0"
+  "version": "0.5.0"
 }

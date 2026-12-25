@@ -169,7 +169,7 @@ function DevicePanel({ device }: { device: Device }) {
   const outageId = useStore((s) => s.outageId);
   const type = deviceType(device.typeId);
   const item = itemOf(doc, device);
-  const field = (key: 'ip' | 'serial' | 'bought' | 'note' | 'name', value: string) =>
+  const field = (key: 'ip' | 'mac' | 'serial' | 'bought' | 'note' | 'name', value: string) =>
     update((d) => {
       const x = d.devices.find((y) => y.id === device.id)!;
       if (key === 'name') x.name = value;
@@ -248,11 +248,12 @@ function DevicePanel({ device }: { device: Device }) {
           <Field label="Gekauft am">
             <input type="date" className="field" value={device.bought ?? ''} onChange={(e) => field('bought', e.target.value)} />
           </Field>
-          <div className="col-span-2">
-            <Field label="Seriennummer">
-              <input className="field" value={device.serial ?? ''} onChange={(e) => field('serial', e.target.value)} />
-            </Field>
-          </div>
+          <Field label="MAC-Adresse">
+            <input className="field" value={device.mac ?? ''} onChange={(e) => field('mac', e.target.value)} />
+          </Field>
+          <Field label="Seriennummer">
+            <input className="field" value={device.serial ?? ''} onChange={(e) => field('serial', e.target.value)} />
+          </Field>
           <div className="col-span-2">
             <Field label="Notizen">
               <textarea className="field" rows={3} value={device.note ?? ''} onChange={(e) => field('note', e.target.value)} />

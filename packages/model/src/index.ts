@@ -10,3 +10,4 @@ export * from './operations';
 export * from './diff';
 export * from './services';
 export * from './security';
+export * from './scan';

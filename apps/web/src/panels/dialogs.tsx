@@ -105,7 +105,7 @@ export function SearchDialog() {
           id: d.id,
           title: d.name,
           info: [CATEGORY_LABEL[t.category], d.ip, personOf(doc, d)?.name ?? (item?.name !== d.name ? item?.name : undefined)].filter(Boolean).join(', '),
-          hay: `${d.name} ${t.vendor} ${t.model} ${CATEGORY_LABEL[t.category]} ${d.ip ?? ''} ${d.serial ?? ''} ${d.note ?? ''}`,
+          hay: `${d.name} ${t.vendor} ${t.model} ${CATEGORY_LABEL[t.category]} ${d.ip ?? ''} ${d.mac ?? ''} ${d.serial ?? ''} ${d.note ?? ''}`,
           go: () => showDevice(d.id),
         };
       });

@@ -136,6 +136,7 @@ export interface Device {
   /** Unterste belegte Höheneinheit, nur im Schrank */
   unit?: number;
   ip?: string;
+  mac?: string;
   serial?: string;
   note?: string;
   bought?: string;

@@ -283,7 +283,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
       {serviceId && <ServiceDialog key={serviceId} id={serviceId} />}
       {taskId && <TaskDialog key={taskId} id={taskId} />}
       {toast && (
-        <div role="status" className="rise fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-panel shadow-xl">
+        <div role="status" className="rise fixed print:hidden bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-panel shadow-xl">
           {toast.text}
         </div>
       )}

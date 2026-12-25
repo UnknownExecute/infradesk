@@ -3,6 +3,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, Pa
 import { KINDS } from '@infradesk/model';
 import { z } from 'zod';
 import { PlansService } from './plans.service';
+import { ScanService } from './scan.service';
 import { SupportService } from './support.service';
 
 const title = z.string().trim().min(1).max(200);
@@ -11,6 +12,8 @@ const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) })
 const Ai = z.object({ ai: z.enum(['off', 'propose', 'log']) });
 const Accept = z.object({ rev: z.number().int() });
 const Products = z.string().transform((s) => s.split(',')).pipe(z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/)).max(200));
+const Scan = z.object({ network: z.string().max(40) });
+const Ignore = z.object({ key: z.string().max(60), ignored: z.boolean() });
 const Changes = z.object({
   changes: z
     .array(
@@ -38,6 +41,7 @@ export class ApiController {
   constructor(
     @Inject(PlansService) private readonly plans: PlansService,
     @Inject(SupportService) private readonly support: SupportService,
+    @Inject(ScanService) private readonly scans: ScanService,
   ) {}
 
   @Get('state')
@@ -108,6 +112,35 @@ export class ApiController {
   @HttpCode(200)
   async reject(@Param('id', ParseUUIDPipe) id: string, @Param('proposal', ParseUUIDPipe) proposal: string) {
     return this.plans.close(id, proposal, 'rejected', (await this.user()).name);
+  }
+
+  @Get('tenants/:id/scan')
+  scan(@Param('id', ParseUUIDPipe) id: string) {
+    return this.scans.status(id);
+  }
+
+  @Post('tenants/:id/scan')
+  startScan(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.scans.start(id, parse(Scan, body).network);
+  }
+
+  @Post('tenants/:id/scan/stop')
+  @HttpCode(200)
+  stopScan(@Param('id', ParseUUIDPipe) id: string) {
+    return this.scans.stop(id);
+  }
+
+  @Post('tenants/:id/scan/ignore')
+  @HttpCode(200)
+  ignore(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { key, ignored } = parse(Ignore, body);
+    return this.scans.ignore(id, key, ignored);
+  }
+
+  @Post('tenants/:id/services/check')
+  @HttpCode(200)
+  checkServices(@Param('id', ParseUUIDPipe) id: string) {
+    return this.scans.services(id);
   }
 
   private async user() {

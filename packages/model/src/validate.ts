@@ -32,7 +32,7 @@ const schemas = {
   device: z.object({
     id, typeId: z.string().refine((t) => typeIds.has(t), 'unbekannter Gerätetyp'), name, itemId: id,
     unit: z.number().int().min(1).max(100).optional(),
-    ip: name.optional(), serial: name.optional(), note: text.optional(), bought: date.optional(),
+    ip: name.optional(), mac: name.optional(), serial: name.optional(), note: text.optional(), bought: date.optional(),
   }),
   cable: z.object({
     id, a: id, b: id, color: z.string().max(40), type: z.enum(['Cat6a', 'Cat7', 'LWL', 'DAC']),

@@ -4,6 +4,7 @@ import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/mode
 import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '@infradesk/model';
 import { addPerson, removeSelection, showDevice, useStore } from '../model/store';
 import type { Cable, Doc, Task } from '@infradesk/model';
+import { NetworkTab } from './network';
 import { EvidenceTab, SecurityTab } from './security';
 import { targetName } from '../panels/dialogs';
 import { tracePortOf } from '../plan/geometry';
@@ -140,6 +141,27 @@ export function CablesView() {
 }
 
 export function DevicesView() {
+  const [tab, setTab] = useState<'plan' | 'network'>('plan');
+  const tabs = (
+    <Segmented
+      label="Bereich der Geräte"
+      value={tab}
+      onChange={setTab}
+      options={[
+        { id: 'plan', label: 'Im Plan' },
+        { id: 'network', label: 'Im Netz gefunden' },
+      ]}
+    />
+  );
+  if (tab === 'plan') return <DeviceTable tabs={tabs} />;
+  return (
+    <Page title="Geräte" info="Vergleicht, was im Netz antwortet, mit dem Plan." tools={tabs}>
+      <NetworkTab />
+    </Page>
+  );
+}
+
+function DeviceTable({ tabs }: { tabs: ReactNode }) {
   const doc = useStore((s) => s.doc);
   const [q, setQ] = useState('');
   const rows = doc.devices
@@ -156,9 +178,15 @@ export function DevicesView() {
       };
     })
     .filter((r) => !['blank', 'cable-guide'].includes(r.type.category))
-    .filter((r) => norm(`${r.device.name} ${r.type.vendor} ${r.type.model} ${CATEGORY_LABEL[r.type.category]} ${r.place} ${r.room} ${r.person} ${r.device.ip ?? ''} ${r.device.serial ?? ''}`).includes(norm(q)));
+    .filter((r) => norm(`${r.device.name} ${r.type.vendor} ${r.type.model} ${CATEGORY_LABEL[r.type.category]} ${r.place} ${r.room} ${r.person} ${r.device.ip ?? ''} ${r.device.mac ?? ''} ${r.device.serial ?? ''}`).includes(norm(q)));
   return (
-    <Page title="Geräte" info={`${rows.length} Geräte`} tools={<Filter value={q} onChange={setQ} placeholder="Name, Modell, IP oder Raum" />}>
+    <Page title="Geräte" info={`${rows.length} Geräte`} tools={
+        <>
+          {tabs}
+          <Filter value={q} onChange={setQ} placeholder="Name, Modell, IP oder Raum" />
+        </>
+      }
+    >
       <Table head={['Name', 'Modell', 'IP-Adresse', 'Standort', 'Ports belegt', 'Gekauft']}>
         {rows.map(({ device, type, place, room, person, ports }) => (
           <tr key={device.id} className={TR}>

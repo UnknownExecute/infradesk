@@ -92,4 +92,32 @@ export const migrations = [
     fetched_at timestamptz not null default now()
   );
   `,
+  `
+  create table scan_hosts (
+    tenant_id uuid not null references tenants,
+    key text not null,
+    ip text not null,
+    mac text,
+    name text,
+    ports jsonb not null,
+    first_seen timestamptz not null default now(),
+    last_seen timestamptz not null default now(),
+    ignored boolean not null default false,
+    primary key (tenant_id, key)
+  );
+  create table scans (
+    id uuid primary key default gen_random_uuid(),
+    tenant_id uuid not null references tenants,
+    network text not null,
+    found int not null,
+    error text,
+    finished_at timestamptz not null default now()
+  );
+  alter table scan_hosts enable row level security;
+  alter table scans enable row level security;
+  create policy own on scan_hosts to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  create policy own on scans to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  grant select, insert, update, delete on scan_hosts to infradesk_tenant;
+  grant select, insert on scans to infradesk_tenant;
+  `,
 ];

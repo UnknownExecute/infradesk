@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Activity, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import {
   PRODUCTS, SERVICE_KINDS, SERVICE_LABEL, deviceType, roomOf, itemOf, serviceSoftware, serviceTree, support, today, uid, withChildren,
@@ -7,6 +7,7 @@ import {
 } from '@infradesk/model';
 import { api } from '../api';
 import { removeSelection, showDevice, useStore } from '../model/store';
+import { flush, useSync } from '../model/sync';
 import { Tasks } from '../panels/Inspector';
 import { Button, Dialog, Field, formatDate } from '../ui/kit';
 import { Filter, norm, Page } from './tables';
@@ -46,7 +47,7 @@ export const addService = (deviceId: string, parentId?: string) => {
   if (!useStore.getState().preview) useStore.setState({ serviceId: s.id });
 };
 
-export function ServiceList({ deviceId, compact }: { deviceId: string; compact?: boolean }) {
+export function ServiceList({ deviceId, compact, reachable }: { deviceId: string; compact?: boolean; reachable?: Record<string, boolean> }) {
   const doc = useStore((s) => s.doc);
   const marks = useStore((s) => s.preview?.marks);
   const supportOf = useSupport();
@@ -62,6 +63,9 @@ export function ServiceList({ deviceId, compact }: { deviceId: string; compact?:
             <span className="font-medium">{s.name}</span>
             <span className="text-soft">{[SERVICE_LABEL[s.kind], serviceSoftware(s) === s.name ? '' : serviceSoftware(s), !compact && s.ip && `${s.ip}${s.port ? `:${s.port}` : ''}`].filter(Boolean).join(', ')}</span>
             <SupportBadge value={supportOf(s)} />
+            {reachable?.[s.id] !== undefined && (
+              <span className={`text-[13px] font-medium ${reachable[s.id] ? 'text-[#0f7a42] dark:text-[#4fd18b]' : 'text-bad'}`}>{reachable[s.id] ? 'antwortet' : 'antwortet nicht'}</span>
+            )}
           </button>
           {s.url && (
             <a href={s.url} target="_blank" rel="noreferrer" aria-label={`${s.name} öffnen`} title={s.url} className="grid size-9 shrink-0 place-items-center rounded-lg hover:bg-sunk">
@@ -78,6 +82,15 @@ export function ServicesView() {
   const doc = useStore((s) => s.doc);
   const [q, setQ] = useState('');
   const supportOf = useSupport();
+  const tenantId = useSync((s) => s.tenantId);
+  const check = useMutation({
+    mutationFn: async () => {
+      await flush();
+      return api<Record<string, boolean>>('POST', `/tenants/${tenantId}/services/check`);
+    },
+    onSuccess: (r) => !Object.keys(r).length && useStore.getState().say('Trage bei den Diensten IP-Adresse und Port ein, dann lassen sie sich prüfen.'),
+    onError: (e) => useStore.getState().say(e.message),
+  });
   const hosts = doc.devices.filter((d) => isHost(d) || doc.services.some((s) => s.deviceId === d.id));
   const person = (id?: string) => doc.people.find((p) => p.id === id)?.name ?? '';
   const shown = hosts.filter((d) => {
@@ -88,7 +101,15 @@ export function ServicesView() {
   const unsaved = doc.services.filter((s) => ['vm', 'service', 'container'].includes(s.kind) && !s.backup && !savedByParent(doc, s)).length;
   const info = [`${doc.services.length} ${doc.services.length === 1 ? 'Eintrag' : 'Einträge'} auf ${hosts.length} Geräten`, ended && `${ended} ohne Sicherheitsupdates`, unsaved && `${unsaved} ohne eingetragene Sicherung`];
   return (
-    <Page title="Dienste" info={info.filter(Boolean).join(', ')} tools={<Filter value={q} onChange={setQ} placeholder="Dienst, Server oder IP" />}>
+    <Page title="Dienste" info={info.filter(Boolean).join(', ')} tools={
+        <>
+          <Button icon={<Activity size={16} />} disabled={check.isPending} onClick={() => check.mutate()}>
+            {check.isPending ? 'Wird geprüft' : 'Erreichbarkeit prüfen'}
+          </Button>
+          <Filter value={q} onChange={setQ} placeholder="Dienst, Server oder IP" />
+        </>
+      }
+    >
       <div className="grid items-start gap-5 lg:grid-cols-2">
         {shown.map((d) => (
           <section key={d.id} aria-label={d.name} className="rounded-2xl border border-line p-4">
@@ -105,7 +126,7 @@ export function ServicesView() {
                 Dienst
               </Button>
             </header>
-            <ServiceList deviceId={d.id} />
+            <ServiceList deviceId={d.id} reachable={check.data} />
           </section>
         ))}
       </div>

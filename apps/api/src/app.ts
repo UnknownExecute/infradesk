@@ -8,12 +8,14 @@ import { ApiController } from './api.controller';
 import { Db } from './db';
 import { mcpHandler } from './mcp';
 import { PlansService } from './plans.service';
+import { realNetwork, type Network } from './network';
+import { NETWORK, ScanService } from './scan.service';
 import { SupportService } from './support.service';
 
 @Module({})
 class AppModule {
-  static with(db: Db): DynamicModule {
-    return { module: AppModule, controllers: [ApiController], providers: [PlansService, SupportService, { provide: Db, useValue: db }] };
+  static with(db: Db, network: Network): DynamicModule {
+    return { module: AppModule, controllers: [ApiController], providers: [PlansService, SupportService, ScanService, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }] };
   }
 }
 
@@ -30,11 +32,11 @@ function localOnly(req: Request, res: Response, next: NextFunction) {
   res.status(403).json({ message: 'InfraDesk ist nur von diesem Computer aus erreichbar.' });
 }
 
-export async function createApp(db: Db, webDir?: string) {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: ['error', 'warn'], bodyParser: false });
+export async function createApp(db: Db, webDir?: string, network = realNetwork) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network), { logger: ['error', 'warn'], bodyParser: false });
   app.use(localOnly);
   app.useBodyParser('json', { limit: '20mb' });
-  app.use('/mcp', mcpHandler(app.get(PlansService), app.get(SupportService)));
+  app.use('/mcp', mcpHandler(app.get(PlansService), app.get(SupportService), app.get(ScanService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;
 }

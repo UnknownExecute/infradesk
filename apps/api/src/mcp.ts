@@ -1,6 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import {
-  CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, findDevice, findPort,
+  CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, matchHosts, portNames, silentDevices, findDevice, findPort,
   findTarget, itemOf, lostServices, outage, personOf, portId, resolvePort, roomOf, securityStatus, securityTemplate, serviceSoftware, serviceTree, support, today, trace, type Cycle, type Device, type Doc, type Service,
 } from '@infradesk/model';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -8,6 +8,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { PlansService, Tenant } from './plans.service';
+import type { ScanService } from './scan.service';
 import type { SupportService } from './support.service';
 
 const INSTRUCTIONS = `InfraDesk dokumentiert die IT von Firmen: Räume, Schreibtische, Personen, Schränke, Geräte, Verkabelung, Dienste und Wartung.
@@ -70,8 +71,8 @@ const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
 };
 const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
 
-function createServer(plans: PlansService, versions: SupportService) {
-  const server = new McpServer({ name: 'infradesk', version: '0.3.0' }, { instructions: INSTRUCTIONS });
+function createServer(plans: PlansService, versions: SupportService, scans: ScanService) {
+  const server = new McpServer({ name: 'infradesk', version: '0.5.0' }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
   const allowed = async () => (await plans.tenants()).filter((t) => t.ai !== 'off');
@@ -138,7 +139,7 @@ function createServer(plans: PlansService, versions: SupportService) {
     return drop({
       id: x.id, name: x.name, vendor: type.vendor, model: type.model, category: CATEGORY_LABEL[type.category],
       location: itemOf(d, x)?.name, unit: x.unit, room: itemOf(d, x) && roomOf(d, itemOf(d, x)!)?.name, user: personOf(d, x)?.name,
-      ip: x.ip, serial: x.serial, bought: x.bought, note: x.note,
+      ip: x.ip, mac: x.mac, serial: x.serial, bought: x.bought, note: x.note,
       ports: type.ports.map((p) => {
         const id = portId(x.id, p.key);
         const cable = cableAt(d, id);
@@ -184,6 +185,18 @@ function createServer(plans: PlansService, versions: SupportService) {
       template: s.template.id, title: s.template.title, iso_controls: s.template.controls, state: s.state, next_due: s.tasks[0]?.due,
       last: s.last && `${s.last.date} ${s.last.by}, ${s.last.check!.result === 'ok' ? 'in Ordnung' : 'Mängel'}`,
     })));
+
+  tool('get_scan_results', 'Ergebnis des Netzwerkscans', 'Was der letzte Scan im Netz gefunden hat, verglichen mit dem Plan. new: fehlt im Plan, moved: andere IP als im Plan, conflict: fremdes Gerät unter dieser IP, no-mac: MAC-Adresse fehlt im Plan. Den Scan startet nur der Benutzer (Geräte, „Im Netz gefunden“). Ordne nichts nur nach Vermutung zu.', z.object({ customer }), true, async (a) => {
+    const t = await tenant(a.customer);
+    const [{ last, hosts }, { doc: d }] = await Promise.all([scans.status(t.id), plans.plan(t.id)]);
+    if (!last) return 'Für diesen Kunden gibt es noch keinen Scan.';
+    const seen = hosts.filter((h) => !h.ignored);
+    return {
+      network: last.network, finished: last.at,
+      hosts: matchHosts(d, seen).map(({ host: h, state, device, service }) => drop({ state, ip: h.ip, mac: h.mac, name: h.name, open_ports: portNames(h.ports), in_plan: service?.name ?? device?.name, last_seen: h.lastSeen })),
+      in_plan_but_silent: silentDevices(d, last.network, hosts.filter((h) => h.current)).map((x) => x.name),
+    };
+  });
 
   tool('list_device_types', 'Gerätetypen auflisten', 'Gerätebibliothek mit den IDs für add_device. Fehlt ein Modell, nimm den passenden Typ von „Standard“ und nenne das Modell in der Notiz.', z.object({}), true, async () =>
     DEVICE_TYPES.map((t) => drop({ id: t.id, vendor: t.vendor, model: t.model, category: CATEGORY_LABEL[t.category], units: t.units, ports: t.ports.map((p) => p.key).join(' ') })));
@@ -233,7 +246,7 @@ function createServer(plans: PlansService, versions: SupportService) {
 }
 
 /** Ohne Sitzungen: Jede Anfrage bekommt ihren eigenen Server, der Stand liegt in der Datenbank. */
-export function mcpHandler(plans: PlansService, versions: SupportService) {
-  const handle = toNodeHandler(createMcpHandler(() => createServer(plans, versions)));
+export function mcpHandler(plans: PlansService, versions: SupportService, scans: ScanService) {
+  const handle = toNodeHandler(createMcpHandler(() => createServer(plans, versions, scans)));
   return (req: Request, res: Response) => handle(req, res, req.body);
 }
