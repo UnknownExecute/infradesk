@@ -13,10 +13,8 @@ const request = (context: ExecutionContext) => context.switchToHttp().getRequest
 export const Me = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).user);
 export const MyRole = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).role);
 
-/** Mit `__Host-` nimmt der Browser das Cookie nur über HTTPS und nur von genau dieser Adresse an. */
-export const cookieName = (server: boolean) => (server ? '__Host-infradesk' : 'infradesk');
-export function sessionToken(req: Request, server: boolean) {
-  const start = `${cookieName(server)}=`;
+export function sessionToken(req: Request, name: string) {
+  const start = `${name}=`;
   return req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(start))?.slice(start.length);
 }
 
@@ -35,7 +33,7 @@ export class AccessGuard implements CanActivate {
     if (!need) throw new ForbiddenException('Diese Adresse ist gesperrt.');
     const req = request(context);
     // Die laufende Abfrage eines offenen Fensters hält die Anmeldung nicht am Leben
-    const user = await this.auth.bySession(sessionToken(req, this.auth.config.server), !req.path.endsWith('/version'));
+    const user = await this.auth.bySession(sessionToken(req, this.auth.config.cookie), !req.path.endsWith('/version'));
     req.user = user;
     if (need === 'public') return true;
     if (!user) {

@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { cookieName, Me, Need, sessionToken } from './auth.guard';
+import { Me, Need, sessionToken } from './auth.guard';
 import { AuthService, type User } from './auth.service';
 import { parse, title } from './parse';
 import { PlansService } from './plans.service';
@@ -74,8 +74,8 @@ export class AuthController {
   @Need('public')
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.auth.logout(sessionToken(req, this.auth.config.server));
-    res.clearCookie(cookieName(this.auth.config.server), { path: '/', secure: this.auth.config.server });
+    await this.auth.logout(sessionToken(req, this.auth.config.cookie));
+    res.clearCookie(this.auth.config.cookie, { path: '/', secure: this.auth.config.https });
     return {};
   }
 
@@ -184,7 +184,7 @@ export class AuthController {
 
   /** Der Schlüssel steht nur in einem Cookie, das Skripte der Seite nicht lesen können. */
   private signIn(res: Response, token: string) {
-    res.cookie(cookieName(this.auth.config.server), token, { httpOnly: true, secure: this.auth.config.server, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
+    res.cookie(this.auth.config.cookie, token, { httpOnly: true, secure: this.auth.config.https, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
     return {};
   }
 }

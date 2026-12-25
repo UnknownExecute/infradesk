@@ -53,21 +53,21 @@ const POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-const headers = ({ server }: Config) => (_: Request, res: Response, next: NextFunction) => {
+const headers = ({ https }: Config) => (_: Request, res: Response, next: NextFunction) => {
   res.set({
     'Content-Security-Policy': POLICY,
     'X-Content-Type-Options': 'nosniff',
     // OpenStreetMap verlangt die Angabe, von welcher Seite die Karte geladen wird
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    ...(server && { 'Strict-Transport-Security': 'max-age=31536000' }),
+    ...(https && { 'Strict-Transport-Security': 'max-age=31536000' }),
   });
   next();
 };
 
 export async function createApp(db: Db, webDir?: string, network = realNetwork, config = new Config()) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db, network, config), { logger: ['error', 'warn'], bodyParser: false });
-  // Davor steht genau ein Webserver, der die echte Adresse des Besuchers nennt
-  if (config.server) app.set('trust proxy', 1);
+  // Davor steht dann genau ein Webserver, der die echte Adresse des Besuchers nennt
+  if (config.https) app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(headers(config), onlyKnown(config));
   app.use('/api', (_: Request, res: Response, next: NextFunction) => (res.set('Cache-Control', 'no-store'), next()));

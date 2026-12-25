@@ -52,6 +52,21 @@ Vorher sofort sichern. Dann die neuen Dateien über die alten kopieren, `.env` u
 - Kein Zertifikat: Zeigt die Domain auf den Server, und sind Port 80 und 443 offen?
 - Administrator ausgesperrt: Befehl aus Schritt 4 mit dem vorhandenen Anmeldenamen. Er entfernt auch den zweiten Faktor dieses Benutzers.
 
+## Nur zum Testen, ohne Domain
+
+Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. Es lauscht nur auf `127.0.0.1` und braucht höchstens 2,3 GB Arbeitsspeicher. In `.env` reichen `DB_PASSWORD` und bei Bedarf `PORT` (sonst 5290).
+
+```
+docker compose -f compose.test.yaml up -d --build
+docker compose -f compose.test.yaml exec app node --import tsx src/reset-password.ts dominik "Dominik"
+```
+
+Auf dem eigenen Computer den Tunnel öffnen und das Fenster offen lassen, dann http://localhost:5290 aufrufen. Der Port muss auf beiden Seiten gleich sein:
+
+```
+ssh -N -L 5290:127.0.0.1:5290 benutzer@server
+```
+
 ## Was auf dem Server anders ist
 
 Netzwerkscan und „Erreichbarkeit prüfen“ sind aus, weil der Server nicht im Netz des Kunden steht.

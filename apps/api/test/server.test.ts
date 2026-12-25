@@ -92,6 +92,11 @@ describe('Auf einem Server', () => {
     expect((await call('POST', '/mcp', {})).status).toBe(401);
   });
 
+  it('durch einen SSH-Tunnel geht es ohne HTTPS, aber nur auf localhost', () => {
+    const config = Config.from('http://localhost:5290');
+    expect([config.server, config.https, config.cookie]).toEqual([true, false, 'infradesk-server']);
+  });
+
   it('eine falsche Adresse fällt sofort auf', () => {
     for (const url of ['http://infradesk.example.at', 'infradesk.example.at', 'https://example.at/infradesk']) expect(() => Config.from(url)).toThrow('INFRADESK_URL');
   });
