@@ -58,8 +58,10 @@ Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. E
 
 ```
 docker compose -f compose.test.yaml up -d --build
-docker compose -f compose.test.yaml exec app node --import tsx src/reset-password.ts dominik "Dominik"
+docker compose -f compose.test.yaml exec app node --import tsx src/test-account.ts test "Test"
 ```
+
+Der zweite Befehl legt ein Testkonto als Administrator an und zeigt sein Passwort. Dazu kommt ein Kunde mit Beispieldaten. Hat das Konto schon ein Passwort, bekommt es ein neues. Der zweite Faktor ist hier freiwillig (`INFRADESK_SECOND_FACTOR: off`), das geht nur mit einer Adresse auf localhost.
 
 Auf dem eigenen Computer den Tunnel öffnen und das Fenster offen lassen, dann http://localhost:5290 aufrufen. Der Port muss auf beiden Seiten gleich sein:
 

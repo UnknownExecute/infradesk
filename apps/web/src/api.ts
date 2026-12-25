@@ -48,6 +48,7 @@ export interface AppState {
   login: boolean;
   /** Läuft auf einem Server statt auf diesem Computer */
   server: boolean;
+  secondRequired: boolean;
   /** Der zweite Faktor muss noch eingerichtet werden */
   setup: boolean;
   user: { id: string; name: string; login: string | null; admin: boolean; second: boolean } | null;

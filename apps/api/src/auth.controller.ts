@@ -39,6 +39,7 @@ export class AuthController {
     return {
       login: await this.auth.active(),
       server: this.auth.config.server,
+      secondRequired: this.auth.config.secondRequired,
       user: user ?? null,
       /** Angemeldet, aber der zweite Faktor fehlt noch */
       setup: !!user && !complete,

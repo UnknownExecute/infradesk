@@ -45,7 +45,7 @@ afterAll(async () => {
 
 describe('Auf einem Server', () => {
   it('lässt sich nichts ohne Anmeldung einrichten', async () => {
-    expect((await call('GET', '/api/state')).body).toEqual({ login: true, server: true, setup: false, user: null, tenants: [] });
+    expect((await call('GET', '/api/state')).body).toEqual({ login: true, server: true, secondRequired: true, setup: false, user: null, tenants: [] });
     expect((await call('PUT', '/api/me', { name: 'Fremd' })).status).toBe(401);
     expect((await call('POST', '/api/auth/enable', { login: 'fremd', password: SECRET })).status).toBe(409);
     expect((await call('POST', '/api/tenants', { name: 'X', template: 'demo' })).status).toBe(401);
@@ -95,6 +95,12 @@ describe('Auf einem Server', () => {
   it('durch einen SSH-Tunnel geht es ohne HTTPS, aber nur auf localhost', () => {
     const config = Config.from('http://localhost:5290');
     expect([config.server, config.https, config.cookie]).toEqual([true, false, 'infradesk-server']);
+  });
+
+  it('nur auf localhost lässt sich der zweite Faktor freiwillig machen', () => {
+    expect(Config.from('http://localhost:5290', 'off').secondRequired).toBe(false);
+    expect(Config.from('http://localhost:5290', '').secondRequired).toBe(true);
+    expect(() => Config.from(URL_, 'off')).toThrow('nur mit einer Adresse auf localhost');
   });
 
   it('eine falsche Adresse fällt sofort auf', () => {

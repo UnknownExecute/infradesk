@@ -73,9 +73,9 @@ export class AuthService {
     return this.on;
   }
 
-  /** Auf einem Server kommt niemand ohne zweiten Faktor an Daten. */
+  /** Auf einem echten Server kommt niemand ohne zweiten Faktor an Daten. */
   complete(user: User) {
-    return user.second || !this.config.server;
+    return user.second || !this.config.secondRequired;
   }
 
   /** Ohne Anmeldung arbeitet jeder an diesem Computer als erster Benutzer. */
@@ -240,7 +240,7 @@ export class AuthService {
   }
 
   async removeSecond(user: User, password: string) {
-    if (this.config.server) throw new ConflictException('Auf dem Server ist der zweite Faktor Pflicht.');
+    if (this.config.secondRequired) throw new ConflictException('Auf dem Server ist der zweite Faktor Pflicht.');
     await this.confirmPassword(user, password);
     return this.resetSecond(user.name, user.id, false);
   }

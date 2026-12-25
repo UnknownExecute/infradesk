@@ -8,6 +8,7 @@ services:
     ports: ['127.0.0.1:${PORT:-5290}:5190']
     environment:
       INFRADESK_URL: http://localhost:${PORT:-5290}
+      INFRADESK_SECOND_FACTOR: 'off'
       DATABASE_URL: postgres://infradesk:${DB_PASSWORD:?DB_PASSWORD fehlt in der Datei .env}@db:5432/infradesk
     read_only: true
     tmpfs: [/tmp]

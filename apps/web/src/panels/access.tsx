@@ -204,7 +204,7 @@ export function SecondFactorScreen() {
   );
 }
 
-function SecondFactorSettings({ active, server }: { active: boolean; server: boolean }) {
+function SecondFactorSettings({ active, required }: { active: boolean; required: boolean }) {
   const client = useQueryClient();
   const [password, setPassword] = useState('');
   const reload = () => {
@@ -235,7 +235,7 @@ function SecondFactorSettings({ active, server }: { active: boolean; server: boo
           )}
           <Problem error={start.error ?? remove.error} />
           <div className="flex justify-end gap-2">
-            {active && !server && (
+            {active && !required && (
               <Button variant="danger" disabled={!password || remove.isPending} onClick={() => remove.mutate()}>
                 Entfernen
               </Button>
@@ -383,7 +383,7 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
-      {data?.login && <SecondFactorSettings active={!!data.user?.second} server={data.server} />}
+      {data?.login && <SecondFactorSettings active={!!data.user?.second} required={data.secondRequired} />}
       {data?.login && <PasswordForm />}
     </Dialog>
   );

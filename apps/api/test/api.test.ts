@@ -37,7 +37,7 @@ const change = (id: string, ...changes: Change[]) => call('POST', `/tenants/${id
 
 describe('Einrichtung', () => {
   it('verlangt zuerst einen Namen', async () => {
-    expect((await call('GET', '/state')).body).toEqual({ login: false, server: false, setup: false, user: null, tenants: [] });
+    expect((await call('GET', '/state')).body).toEqual({ login: false, server: false, secondRequired: false, setup: false, user: null, tenants: [] });
     expect((await call('POST', '/tenants', { name: 'X', template: 'empty' })).status).toBe(400);
     expect((await call('PUT', '/me', { name: ' Dominik ' })).body.name).toBe('Dominik');
   });

@@ -71,7 +71,7 @@ describe('Anmeldung einrichten', () => {
     expect(set).toMatch(/HttpOnly/i);
     expect(set).toMatch(/SameSite=Strict/i);
     expect((await admin.call('GET', '/state')).body).toMatchObject({ login: true, user: { name: 'Dominik', admin: true } });
-    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, server: false, setup: false, user: null, tenants: [] });
+    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, server: false, secondRequired: false, setup: false, user: null, tenants: [] });
     expect((await new Browser().call('POST', '/auth/enable', { login: 'boese', password: SECRET })).status).not.toBe(200);
     expect((await new Browser().call('PUT', '/me', { name: 'Böse' })).status).toBe(401);
   });
