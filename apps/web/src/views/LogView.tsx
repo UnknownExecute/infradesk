@@ -25,14 +25,14 @@ interface Group {
 
 const KIND: Record<Kind, string> = {
   settings: 'Firma', room: 'Raum', opening: 'Tür oder Fenster', person: 'Person', item: 'Objekt', device: 'Gerät',
-  cable: 'Kabel', service: 'Dienst', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN', site: 'Standort', tunnel: 'Tunnel', uplink: 'Internetleitung',
+  cable: 'Kabel', service: 'Dienst', task: 'Wartung', history: 'Verlaufseintrag', vlan: 'VLAN', site: 'Standort', tunnel: 'Tunnel', uplink: 'Internetleitung', file: 'Datei',
 };
 const FIELD: Record<string, string> = {
   company: 'Firma', floor: 'Etage', name: 'Name', role: 'Funktion', email: 'E-Mail', phone: 'Telefon', personId: 'Person',
   rack: 'Schrankgröße', ip: 'IP-Adresse', mac: 'MAC-Adresse', serial: 'Seriennummer', firmware: 'Firmware', note: 'Notiz', bought: 'Kaufdatum', unit: 'Höheneinheit',
   itemId: 'Standort', color: 'Farbe', type: 'Kabeltyp', length: 'Länge', label: 'Beschriftung', title: 'Titel', due: 'Fälligkeit',
   template: 'Vorlage', target: 'Objekt', parentId: 'Läuft in', product: 'Produkt', version: 'Version', port: 'Port', url: 'Adresse', ownerId: 'Verantwortlich', backup: 'Sicherung', dependsOn: 'Abhängigkeiten', kind: 'Art', deviceId: 'Gerät',
-  everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN',
+  everyMonths: 'Wiederholung', steps: 'Checkliste', text: 'Text', date: 'Datum', vlan: 'VLAN', targetId: 'Objekt',
   address: 'Anschrift', networks: 'IP-Bereiche', lat: 'Lage auf der Karte', lon: 'Lage auf der Karte', turn: 'Drehung', status: 'Zustand', speed: 'Geschwindigkeit', a: 'Endpunkt', b: 'Endpunkt', siteId: 'Standort',
   x: 'Position', y: 'Position', trunkY: 'Kabeltrasse', w: 'Größe', h: 'Größe', len: 'Größe', rot: 'Drehung', flip: 'Anschlag', dir: 'Ausrichtung',
 };

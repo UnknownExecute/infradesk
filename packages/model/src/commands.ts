@@ -25,6 +25,7 @@ const dropServices = (doc: Doc, ids: Set<string>) => {
     s.dependsOn = s.dependsOn.filter((id) => !ids.has(id));
   }
   doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
+  doc.files = doc.files.filter((f) => !ids.has(f.targetId));
 };
 
 const dropDevices = (doc: Doc, ids: Set<string>) => {
@@ -41,10 +42,11 @@ const dropDevices = (doc: Doc, ids: Set<string>) => {
   doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
   dropServices(doc, new Set(doc.services.filter((s) => ids.has(s.deviceId)).map((s) => s.id)));
   doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
+  doc.files = doc.files.filter((f) => !ids.has(f.targetId));
   for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
 };
 
-export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink';
+export type Removable = 'item' | 'device' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink' | 'file';
 
 /** Entfernt ein Objekt samt allem, was ohne es nicht bestehen kann. */
 export function remove(doc: Doc, type: Removable, id: string) {
@@ -57,13 +59,16 @@ export function remove(doc: Doc, type: Removable, id: string) {
     doc.uplinks = doc.uplinks.filter((u) => u.siteId !== id);
     doc.tunnels = doc.tunnels.filter((t) => t.a !== id && t.b !== id);
     doc.sites = doc.sites.filter((s) => s.id !== id);
-  } else if (type === 'tunnel') doc.tunnels = doc.tunnels.filter((t) => t.id !== id);
+    doc.files = doc.files.filter((f) => f.targetId !== id);
+  } else if (type === 'file') doc.files = doc.files.filter((f) => f.id !== id);
+  else if (type === 'tunnel') doc.tunnels = doc.tunnels.filter((t) => t.id !== id);
   else if (type === 'uplink') doc.uplinks = doc.uplinks.filter((u) => u.id !== id);
   else if (type === 'item') {
     dropDevices(doc, new Set(doc.devices.filter((d) => d.itemId === id).map((d) => d.id)));
     keepHistory(doc, doc.items.filter((i) => i.id === id));
     doc.items = doc.items.filter((i) => i.id !== id);
     doc.tasks = doc.tasks.filter((t) => t.targetId !== id);
+    doc.files = doc.files.filter((f) => f.targetId !== id);
   } else if (type === 'device') dropDevices(doc, new Set([id]));
   else if (type === 'service') dropServices(doc, withChildren(doc, id));
   else if (type === 'cable') doc.cables = doc.cables.filter((c) => c.id !== id);

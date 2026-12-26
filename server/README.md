@@ -23,11 +23,11 @@ Diese Anleitung richtet InfraDesk mit PostgreSQL, HTTPS und täglicher Sicherung
 
 ## Daten vom PC mitnehmen
 
-Auf dem PC je Kunde im Menü „Als Datei sichern“, auf dem Server den Kunden anlegen und „Sicherung laden“. Der Plan kommt vollständig mit, das Protokoll der bisherigen Änderungen und die Benutzer nicht.
+Auf dem PC je Kunde im Menü „Als Datei sichern“, auf dem Server den Kunden anlegen und „Sicherung laden“. Der Plan kommt samt Fotos und Dokumenten vollständig mit, das Protokoll der bisherigen Änderungen und die Benutzer nicht.
 
 ## Sicherung
 
-Jeden Tag entsteht eine Datei im Ordner `sicherungen`, ältere als `KEEP_DAYS` Tage werden gelöscht. **Kopiere den Ordner täglich an einen zweiten Ort**, zum Beispiel auf ein NAS, das die Dateien per SSH abholt. Lesen darf sie nur `root`. Sonst sind bei einem Ausfall des Servers auch die Sicherungen weg. Die Dateien enthalten alle Kundendaten und gehören verschlüsselt aufbewahrt.
+Jeden Tag entsteht eine Datei im Ordner `sicherungen`, ältere als `KEEP_DAYS` Tage werden gelöscht. **Kopiere den Ordner täglich an einen zweiten Ort**, zum Beispiel auf ein NAS, das die Dateien per SSH abholt. Lesen darf sie nur `root`. Sonst sind bei einem Ausfall des Servers auch die Sicherungen weg. Die Dateien enthalten alle Kundendaten samt Fotos und Dokumenten und gehören verschlüsselt aufbewahrt.
 
 - Sofort sichern: `docker compose exec backup sh /backup.sh once`
 - Ob es klappt, steht in: `docker compose logs backup`

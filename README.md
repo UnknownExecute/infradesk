@@ -15,7 +15,7 @@ Die Oberfläche liegt unter http://localhost:5190.
 
 ## Daten
 
-Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite). Für eine Sicherung InfraDesk beenden und den Ordner `data` kopieren. Einzelne Kunden lassen sich im Menü als Datei sichern und laden.
+Die Daten liegen in `data/db`, einer eingebetteten PostgreSQL-Datenbank (PGlite). Für eine Sicherung InfraDesk beenden und den Ordner `data` kopieren. Einzelne Kunden lassen sich im Menü samt Fotos und Dokumenten als Datei sichern und laden.
 
 | Variable | Bedeutung |
 | --- | --- |
@@ -39,6 +39,12 @@ Kommt der einzige Administrator nicht mehr hinein: InfraDesk beenden, im Ordner 
 ## Kabel stecken
 
 Im Raumplan ziehst du das Kabel mit der Maus von der Netzwerkdose zum Arbeitsplatz. Umgekehrt geht es am Steckersymbol des ausgewählten Möbels, im Modus „Einrichten“ auch bei der Dose. Im Schrank ziehst du von Port zu Port.
+
+## Fotos, Bericht und Etiketten
+
+- **Fotos und Dokumente** legst du in den Details von Geräten, Schränken, Möbeln und Standorten ab, Allgemeines zur Firma unter „Doku“. Fotos werden auf 2000 Pixel verkleinert, der Aufnahmeort fällt dabei weg. Andere Dateien dürfen 25 MB groß sein. Gelöschtes lässt sich zurückholen, solange die Seite offen ist, der Inhalt verschwindet nach sieben Tagen beim nächsten Hochladen oder Löschen endgültig.
+- **Bericht**: Unter „Doku“ entsteht die Dokumentation eines Kunden als PDF. Du wählst, welche Kapitel hineinkommen. Fotos über zusammen 80 MB lässt der Bericht weg und nennt ihre Anzahl.
+- **QR-Etiketten** für Schränke und Geräte, auf A4-Bögen oder für Etikettendrucker. Ein Scan öffnet das Objekt, nach der Anmeldung. Im Code stehen nur die Adresse von InfraDesk und Kennungen. Ändert sich die Adresse, müssen die Etiketten neu gedruckt werden.
 
 ## Standorte und Tunnel
 
@@ -101,7 +107,7 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `files.service.ts` verwahrt Fotos und Dokumente in der Datenbank, `report/` zeichnet Bericht und Etiketten, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.

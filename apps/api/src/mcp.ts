@@ -1,6 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import {
-  CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, matchHosts, portNames, silentDevices, findDevice, findPort,
+  CATEGORY_LABEL, DEVICE_TYPES, Operation, OperationError, addMonths, cableAt, deviceLabel, deviceType, deviceWhere, farEnd, filesOf, matchHosts, portNames, silentDevices, findDevice, findPort,
   findTarget, itemOf, lostServices, outage, personOf, portId, resolvePort, roomOf, securityStatus, securityTemplate, serviceSoftware, serviceTree, support, today, trace, networkConflicts, placeName, siteById, siteImpact, siteList, siteOfDevice, tunnelEnd, tunnelName, findTunnel, findUplink, isGateway, type Cycle, type Device, type Doc, type Service,
 } from '@infradesk/model';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -138,7 +138,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
     };
   });
 
-  tool('get_device', 'Gerät lesen', 'Ein Gerät mit allen Ports, Kabeln, Diensten, Wartungen und Verlauf', z.object({ customer, device: deviceRef }), true, async (a) => {
+  tool('get_device', 'Gerät lesen', 'Ein Gerät mit allen Ports, Kabeln, Diensten, Wartungen, Verlauf und den Namen seiner Fotos und Dokumente', z.object({ customer, device: deviceRef }), true, async (a) => {
     const d = await doc(a.customer);
     const x = findDevice(d, a.device);
     const type = deviceType(x.typeId);
@@ -158,6 +158,7 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
         });
       }),
       services: serviceTree(d, x.id).map(({ service }) => serviceInfo(d, service, cycles)),
+      files: filesOf(d, x.id).map((f) => drop({ name: f.name, date: f.date, note: f.note })),
       maintenance: tasks({ ...d, tasks: d.tasks.filter((t) => t.targetId === x.id) }),
       history: d.history[x.id]?.slice(0, 30).map((h) => `${h.date} ${h.by}: ${h.text}`),
     });

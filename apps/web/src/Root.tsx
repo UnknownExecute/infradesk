@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { stateQuery, useSession, type Tenant } from './api';
 import { App } from './App';
+import { catchLink, followLink, linkedTenant } from './model/link';
 import { useStore } from './model/store';
 import { openTenant, useSync } from './model/sync';
 import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, SecondFactorScreen, NoTenants } from './panels/access';
@@ -9,6 +10,9 @@ import { Setup } from './panels/tenants';
 import { Button } from './ui/kit';
 import { useTheme } from './ui/useTheme';
 
+catchLink();
+// Ein Link kann auch in ein schon offenes Fenster eingefügt werden
+window.addEventListener('hashchange', () => (inviteToken() || catchLink()) && location.reload());
 const here = () => ['localhost', '127.0.0.1'].includes(location.hostname);
 const LAST = 'infradesk.tenant';
 
@@ -29,7 +33,7 @@ export function Root() {
   const [failed, setFailed] = useState(false);
   const expired = useSession((s) => s.expired);
   const [invite] = useState(inviteToken);
-  const first = !invite && data?.user && !data.setup && !tenantId ? lastTenant(data.tenants)?.id : undefined;
+  const first = !invite && data?.user && !data.setup && !tenantId ? (linkedTenant(data.tenants) ?? lastTenant(data.tenants))?.id : undefined;
 
   useEffect(() => {
     if (!data?.user) return;
@@ -37,7 +41,7 @@ export function Root() {
     useSession.setState({ login: data.user.login ?? '' });
   }, [data?.user]);
   useEffect(() => {
-    if (first && !failed) openTenant(first).catch(() => setFailed(true));
+    if (first && !failed) openTenant(first).then(followLink).catch(() => setFailed(true));
   }, [first, failed]);
   useEffect(() => {
     if (!tenantId) return;
@@ -47,13 +51,6 @@ export function Root() {
       /* nicht gemerkt */
     }
   }, [tenantId]);
-
-  // Ein Link kann auch in ein schon offenes Fenster eingefügt werden
-  useEffect(() => {
-    const changed = () => inviteToken() && location.reload();
-    window.addEventListener('hashchange', changed);
-    return () => window.removeEventListener('hashchange', changed);
-  }, []);
 
   if (invite) return <InviteScreen token={invite} />;
   if (tenantId)

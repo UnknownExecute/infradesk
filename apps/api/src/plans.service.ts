@@ -6,6 +6,7 @@ import {
 import { ZodError } from 'zod';
 import type { Role, User } from './auth.service';
 import { Db, type Query } from './db';
+import { linkFile } from './files.service';
 
 export type AiAccess = 'off' | 'propose' | 'log';
 export interface Tenant {
@@ -127,6 +128,7 @@ export class PlansService {
 
     for (const { change, before, after } of todo) {
       const { kind, id } = change;
+      if (kind === 'file') await linkFile(q, id, after);
       if (!after) await q('delete from entities where kind = $1 and id = $2', [kind, id]);
       else
         await q(

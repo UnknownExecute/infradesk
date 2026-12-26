@@ -13,4 +13,5 @@ export * from './services';
 export * from './security';
 export * from './scan';
 export * from './sites';
+export * from './files';
 export * from './connections';

@@ -8,6 +8,7 @@ import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolve
 import { today, uid } from '@infradesk/model';
 import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, useStore } from '../model/store';
 import type { Cable, Device, Item, PortDef, Room } from '@infradesk/model';
+import { Files } from './files';
 import { FLOORS } from '../plan/shapes';
 import { rotateItem } from '../plan/PlanView';
 import { Button, dueText, dueTone, Field, formatDate, IconButton } from '../ui/kit';
@@ -281,6 +282,7 @@ function DevicePanel({ device }: { device: Device }) {
           <ServiceList deviceId={device.id} compact />
         </Section>
       )}
+      <Files targetId={device.id} />
       <Tasks targetId={device.id} />
       <History targetId={device.id} />
     </Shell>
@@ -295,9 +297,12 @@ const KIND: Record<Item['kind'], string> = {
 function ItemPanel({ item }: { item: Item }) {
   const doc = useStore((s) => s.doc);
   const editing = useStore((s) => s.editing);
+  const view = useStore((s) => s.view);
   const person = doc.people.find((p) => p.id === item.personId);
   const devices = doc.devices.filter((d) => d.itemId === item.id);
   const tech = !['table', 'sofa', 'plant', 'cabinet', 'kitchen'].includes(item.kind);
+  /** Steht nur ein Gerät für das Möbel, etwa beim Drucker, gehört alles zum Gerät */
+  const own = item.rack || item.kind === 'desk' || !devices[0] ? item.id : devices[0].id;
   const change = (fn: (i: Item) => void, tag?: string) => update((d) => fn(d.items.find((i) => i.id === item.id)!), tag);
   const assign = (value: string) => {
     if (value === 'new') {
@@ -366,9 +371,11 @@ function ItemPanel({ item }: { item: Item }) {
       )}
       {item.rack && (
         <div className="space-y-3 px-4 pb-4">
-          <Button variant="solid" className="w-full" onClick={() => useStore.setState({ view: 'rack', rackId: item.id, selection: undefined })}>
-            Schrank öffnen
-          </Button>
+          {view !== 'rack' && (
+            <Button variant="solid" className="w-full" onClick={() => useStore.setState({ view: 'rack', rackId: item.id, selection: undefined })}>
+              Schrank öffnen
+            </Button>
+          )}
           <Field label="Höheneinheiten">
             <select
               className="field"
@@ -432,7 +439,8 @@ function ItemPanel({ item }: { item: Item }) {
           </div>
         </Section>
       )}
-      {(tech || item.rack) && item.kind !== 'desk' && <Tasks targetId={item.rack || !devices[0] ? item.id : devices[0].id} />}
+      {tech && <Files targetId={own} />}
+      {tech && item.kind !== 'desk' && <Tasks targetId={own} />}
       {tech && <History targetId={item.id} />}
       {editing && !tech && (
         <Section title="Größe in Zentimetern">

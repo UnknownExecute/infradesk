@@ -17,6 +17,10 @@ import { NETWORK, ScanService } from './scan.service';
 import { SupportService } from './support.service';
 import { ConnectionsController } from './connections.controller';
 import { ConnectionsService } from './connections.service';
+import { FILE_LIMIT } from '@infradesk/model';
+import { FilesController } from './files.controller';
+import { FilesService } from './files.service';
+import { ReportService } from './report/report.service';
 import { Vault } from './vault';
 
 @Module({})
@@ -24,8 +28,8 @@ class AppModule {
   static with(db: Db, network: Network, config: Config, vault: Vault): DynamicModule {
     return {
       module: AppModule,
-      controllers: [ApiController, AuthController, ConnectionsController],
-      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
+      controllers: [ApiController, AuthController, ConnectionsController, FilesController],
+      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, FilesService, ReportService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }
@@ -75,6 +79,7 @@ export async function createApp(db: Db, webDir?: string, network = realNetwork, 
   app.use(headers(config), onlyKnown(config));
   app.use('/api', (_: Request, res: Response, next: NextFunction) => (res.set('Cache-Control', 'no-store'), next()));
   app.useBodyParser('json', { limit: '20mb' });
+  app.useBodyParser('raw', { limit: FILE_LIMIT, type: 'application/octet-stream' });
   app.use('/mcp', mcpHandler(app.get(AuthService), app.get(PlansService), app.get(SupportService), app.get(ScanService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;

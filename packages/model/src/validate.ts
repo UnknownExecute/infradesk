@@ -3,6 +3,7 @@ import { DEVICE_TYPES, deviceType } from './catalog';
 import type { Data, Kind } from './entities';
 import { resolvePort, splitPort } from './graph';
 import { SERVICE_KINDS, withChildren } from './services';
+import { FILE_LIMIT } from './files';
 import { MAIN, parseNetwork } from './sites';
 import { COMPANY, type Doc } from './types';
 
@@ -63,6 +64,9 @@ const schemas = {
   }),
   tunnel: z.object({ id, name: name.optional(), a: id, b: id, type: z.enum(['ipsec', 'wireguard', 'openvpn', 'sdwan', 'line', 'other']), status, note: text.optional() }),
   uplink: z.object({ id, siteId: id, name, deviceId: id.optional(), ip: name.optional(), speed: name.optional(), status, note: text.optional() }),
+  file: z.object({
+    id, targetId: id, name: name.min(1), type: z.enum(['jpeg', 'png', 'pdf', 'other']), size: z.number().int().min(0).max(FILE_LIMIT), date, by: name, note: text.optional(),
+  }),
   vlan: z.object({ vlan: z.number().int().min(0).max(4094) }),
 } satisfies Record<Kind, z.ZodType<Data>>;
 
@@ -139,6 +143,8 @@ export function docProblems(doc: Doc): string[] {
 
   for (const t of doc.tasks)
     if (!items.has(t.targetId) && !devices.has(t.targetId) && !services.has(t.targetId) && t.targetId !== COMPANY) out.push(`${t.title}: Das Ziel der Wartung gibt es nicht.`);
+  for (const f of doc.files)
+    if (!items.has(f.targetId) && !devices.has(f.targetId) && !services.has(f.targetId) && !sites.has(f.targetId) && f.targetId !== COMPANY) out.push(`${f.name}: Das Objekt zu dieser Datei gibt es nicht.`);
   for (const port of Object.keys(doc.vlans))
     if (!devices.has(splitPort(port)[0])) out.push('Ein VLAN gehört zu einem Gerät, das es nicht gibt.');
   return out;

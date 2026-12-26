@@ -522,13 +522,13 @@ export function RackView() {
       )}
 
       <div className="absolute top-[68px] left-4 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2">
-        <div className="float flex items-center gap-1 p-1">
-          <Button variant="ghost" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', siteId: siteIdOf(rack), selection: undefined })}>
-            Raumplan
+        <div className="float flex min-w-0 items-center gap-1 p-1">
+          <Button variant="ghost" className="shrink-0" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', siteId: siteIdOf(rack), selection: undefined })}>
+            <span className="max-[599px]:sr-only">Raumplan</span>
           </Button>
           <select
             aria-label="Schrank wählen"
-            className="min-h-9 rounded-lg bg-sunk px-2 font-semibold"
+            className="min-h-9 min-w-0 rounded-lg bg-sunk px-2 font-semibold"
             value={rack.id}
             onChange={(e) => set({ rackId: e.target.value, selection: undefined })}
           >
@@ -539,6 +539,11 @@ export function RackView() {
               </option>
             ))}
           </select>
+          <Button variant="ghost" className="shrink-0" aria-pressed={selection?.type === 'item'} onClick={() => set({ selection: { type: 'item', id: rack.id }, traced: undefined })}>
+            <span>
+              Details<span className="max-[599px]:sr-only"> und Fotos</span>
+            </span>
+          </Button>
         </div>
       </div>
 

@@ -6,6 +6,7 @@ import {
   tunnelProblem, tunnelsAt, uplinkName, type Device, type LinkStatus, type Site, type Tunnel, type Uplink,
 } from '@infradesk/model';
 import { locked, removeSelection, useStore, type Selection } from '../model/store';
+import { Files } from '../panels/files';
 import { LinkButton, Row, Section, Shell } from '../panels/Inspector';
 import { Button, Field, IconButton } from '../ui/kit';
 import { addGateway, addTunnel, addUplink, changeSite, openPlan } from './actions';
@@ -235,6 +236,7 @@ export function SitePanel({ site }: { site: Site }) {
         ))}
         {!lines.length && <p className="text-sm text-soft">Noch keine eingetragen.</p>}
       </Section>
+      <Files targetId={site.id} />
       <Networks site={site} />
       <Place key={site.id} site={site} />
       <Section title="Notizen">

@@ -56,8 +56,10 @@ export const Table = ({ head, children }: { head: string[]; children: ReactNode 
 export const TD = 'px-3 py-2.5 align-top first:pl-0';
 export const TR = 'border-b border-line hover:bg-sunk/70';
 
-export function download(name: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+export const download = (name: string, text: string, type: string) => downloadBlob(name, new Blob([text], { type }));
+
+export function downloadBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

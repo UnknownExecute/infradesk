@@ -245,6 +245,21 @@ export interface Uplink {
   note?: string;
 }
 
+/** Foto oder Dokument zu einem Objekt. Der Inhalt liegt getrennt vom Plan. */
+export interface FileEntry {
+  id: string;
+  /** Gerät, Schrank, Möbelstück, Dienst, Standort oder COMPANY */
+  targetId: string;
+  name: string;
+  type: FileType;
+  /** Bytes */
+  size: number;
+  date: string;
+  by: string;
+  note?: string;
+}
+export type FileType = 'jpeg' | 'png' | 'pdf' | 'other';
+
 export interface Doc {
   version: 1;
   company: string;
@@ -262,6 +277,7 @@ export interface Doc {
   cables: Cable[];
   services: Service[];
   tasks: Task[];
+  files: FileEntry[];
   history: Record<string, HistoryEntry[]>;
   /** VLAN je Switchport */
   vlans: Record<string, number>;
