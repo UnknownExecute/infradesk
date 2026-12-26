@@ -278,4 +278,23 @@ export const migrations = [
     add provider_id uuid references sso_providers on delete cascade,
     add pending boolean not null default false;
   `,
+  `
+  -- Inhalt von Fotos und Dokumenten. Name und Zuordnung stehen im Plan (entities, kind 'file').
+  -- "removed_at" ist gesetzt, solange kein Plan darauf verweist. Nach einer Frist wird der Inhalt gelöscht.
+  create table files (
+    tenant_id uuid not null references tenants,
+    id text not null,
+    type text not null,
+    size int not null,
+    data bytea not null,
+    created_at timestamptz not null default now(),
+    removed_at timestamptz default now(),
+    primary key (tenant_id, id)
+  );
+  -- Fotos und PDFs sind schon komprimiert
+  alter table files alter column data set storage external;
+  alter table files enable row level security;
+  create policy own on files to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  grant select, insert, update (removed_at), delete on files to infradesk_tenant;
+  `,
 ];

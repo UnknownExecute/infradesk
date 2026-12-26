@@ -13,18 +13,22 @@ export class ApiError extends Error {
 /** Die Anmeldung ist abgelaufen, der Plan bleibt aber offen, damit nichts verloren geht. */
 export const useSession = create<{ userId: string; login: string; hasPassword: boolean; expired: boolean }>()(() => ({ userId: '', login: '', hasPassword: true, expired: false }));
 
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
 /** Wirft `ApiError`, wenn der Dienst antwortet, und einen anderen Fehler, wenn er nicht erreichbar ist. */
-export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function request(method: Method, path: string, body?: unknown): Promise<Response> {
+  const binary = body instanceof Blob;
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? {} : { 'content-type': binary ? 'application/octet-stream' : 'application/json' },
+    body: body === undefined ? undefined : binary ? body : JSON.stringify(body),
   });
-  const data = (await res.json().catch(() => ({}))) as T & { message?: string };
   if (res.status === 401 && !path.startsWith('/auth/')) useSession.setState({ expired: true });
-  if (!res.ok) throw new ApiError(res.status, data.message ?? 'Der Dienst meldet einen Fehler.');
-  return data;
+  if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { message?: string }).message ?? 'Der Dienst meldet einen Fehler.');
+  return res;
 }
+
+export const api = async <T>(method: Method, path: string, body?: unknown) => (await (await request(method, path, body)).json().catch(() => ({}))) as T;
 
 export type Role = 'view' | 'edit';
 export type AiAccess = 'off' | 'propose' | 'log';

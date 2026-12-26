@@ -21,6 +21,10 @@ import { ConnectionsController } from './connections.controller';
 import { ConnectionsService } from './connections.service';
 import { SsoController } from './sso.controller';
 import { SsoService } from './sso.service';
+import { FILE_LIMIT } from '@infradesk/model';
+import { FilesController } from './files.controller';
+import { FilesService } from './files.service';
+import { ReportService } from './report/report.service';
 import { Vault } from './vault';
 import { WatchController } from './watch.controller';
 import { WatchService } from './watch.service';
@@ -30,8 +34,8 @@ class AppModule {
   static with(db: Db, network: Network, config: Config, vault: Vault): DynamicModule {
     return {
       module: AppModule,
-      controllers: [ApiController, AuthController, ConnectionsController, AgentsController, WatchController, SsoController],
-      providers: [AuthService, SsoService, PlansService, SupportService, ScanService, ConnectionsService, AgentsService, WatchService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
+      controllers: [ApiController, AuthController, ConnectionsController, AgentsController, WatchController, SsoController, FilesController],
+      providers: [AuthService, SsoService, PlansService, SupportService, ScanService, ConnectionsService, AgentsService, WatchService, FilesService, ReportService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }
@@ -81,6 +85,7 @@ export async function createApp(db: Db, webDir?: string, network = realNetwork, 
   app.use(headers(config), onlyKnown(config));
   app.use('/api', (_: Request, res: Response, next: NextFunction) => (res.set('Cache-Control', 'no-store'), next()));
   app.useBodyParser('json', { limit: '20mb' });
+  app.useBodyParser('raw', { limit: FILE_LIMIT, type: 'application/octet-stream' });
   app.use('/mcp', mcpHandler(app.get(AuthService), app.get(PlansService), app.get(SupportService), app.get(ScanService), app.get(WatchService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;

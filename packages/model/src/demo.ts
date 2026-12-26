@@ -305,6 +305,7 @@ export function demoDoc(now = new Date()): Doc {
     cables,
     vlans,
     services,
+    files: [],
     tasks: [
       {
         id: 't-1',
@@ -374,6 +375,7 @@ export const emptyDoc = (): Doc => ({
   devices: [],
   cables: [],
   services: [],
+  files: [],
   tasks: [],
   history: {},
   vlans: {},

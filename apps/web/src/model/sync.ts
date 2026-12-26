@@ -11,7 +11,9 @@ export const useSync = create<{
   status: Status;
   /** Ändert sich, sobald ein Vorschlag dazukommt, wächst oder entschieden ist. Leer heißt: keiner offen. */
   proposals: string;
-}>()(() => ({ status: 'saved', proposals: '' }));
+  /** Zählt, wie oft der Server einen neuen Stand bestätigt hat */
+  confirmations: number;
+}>()(() => ({ status: 'saved', proposals: '', confirmations: 0 }));
 
 const DELAY = 250;
 const RETRY = 3000;
@@ -45,7 +47,7 @@ async function load(tenantId: string, keepView: boolean) {
   confirmedDoc = plan.doc;
   useStore.setState({ readOnly: plan.role === 'view' });
   useStore.getState().loadDoc(plan.doc, keepView);
-  useSync.setState((s) => ({ tenantId, status: 'saved', proposals: s.tenantId === tenantId ? s.proposals : '' }));
+  useSync.setState((s) => ({ tenantId, status: 'saved', confirmations: s.confirmations + 1, proposals: s.tenantId === tenantId ? s.proposals : '' }));
 }
 
 async function send() {
@@ -59,6 +61,7 @@ async function send() {
         const res = await api<{ seq: number; revs: Record<string, number> }>('POST', `/tenants/${tenantId}/changes`, { changes });
         seq = res.seq;
         confirmed = new Map([...json].map(([key, text]) => [key, { json: text, rev: res.revs[key] ?? confirmed.get(key)!.rev }]));
+        useSync.setState((s) => ({ confirmations: s.confirmations + 1 }));
       } catch (e) {
         // Abgelaufene Anmeldung: Die Änderung bleibt offen, bis jemand wieder angemeldet ist
         if (!(e instanceof ApiError) || e.status >= 500 || e.status === 401) throw e;
@@ -102,6 +105,9 @@ export async function openTenant(tenantId: string) {
   await load(tenantId, false);
   await refresh();
 }
+
+/** Erst wenn die Datei im gespeicherten Plan steht, liefert der Server ihren Inhalt. */
+export const useStored = (fileId: string) => useSync((s) => s.confirmations > 0 && confirmed.has(entityKey({ kind: 'file', id: fileId })));
 
 /** Holt den neuen Stand, falls die KI oder ein anderes Fenster etwas geändert hat. */
 async function refresh() {

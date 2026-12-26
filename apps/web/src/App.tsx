@@ -1,11 +1,14 @@
-import { AlertTriangle, AppWindow, Cable, Eye, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Globe2, Map as MapIcon, Waypoints, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
+import { AlertTriangle, AppWindow, Cable, Eye, FileText, History, Monitor, Moon, MoreHorizontal, PencilRuler, Redo2, Search, Server, Globe2, Map as MapIcon, Waypoints, Sun, Tag, Undo2, Users, Wifi, Wrench } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { stateQuery } from './api';
 import { MAIN, siteIdOf, siteList, sitePlan, tunnelName } from '@infradesk/model';
 import { changeSite, openPlan } from './sites/actions';
 import { SitesView } from './sites/SitesView';
-import { locked, parseDoc, sayLocked, startEmpty, useStore, type Layer, type View } from './model/store';
+import { backup, readBackup } from './model/files';
+import { FileDialog } from './panels/files';
+import { DocsView } from './views/docs';
+import { locked, sayLocked, startEmpty, useStore, type Layer, type View } from './model/store';
 import { AccountDialog, EnableLoginDialog, logout, UsersDialog } from './panels/access';
 import { SyncStatus, TenantMenu } from './panels/tenants';
 import { AlertsButton } from './panels/alerts';
@@ -19,7 +22,7 @@ import { Button, daysUntil, IconButton, Segmented } from './ui/kit';
 import type { Theme } from './ui/useTheme';
 import { LogView } from './views/LogView';
 import { ServiceDialog, ServicesView } from './views/services';
-import { CablesView, DevicesView, download, MaintenanceView, PeopleView } from './views/tables';
+import { CablesView, DevicesView, downloadBlob, MaintenanceView, PeopleView } from './views/tables';
 
 const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
   { id: 'sites', label: 'Standorte', icon: Globe2 },
@@ -30,6 +33,7 @@ const NAV: { id: View; label: string; icon: typeof MapIcon }[] = [
   { id: 'devices', label: 'Geräte', icon: Monitor },
   { id: 'people', label: 'Personen', icon: Users },
   { id: 'maintenance', label: 'Wartung', icon: Wrench },
+  { id: 'docs', label: 'Doku', icon: FileText },
   { id: 'log', label: 'Protokoll', icon: History },
 ];
 const LAYERS: { id: Layer; label: string; icon: typeof MapIcon }[] = [
@@ -63,6 +67,14 @@ function Menu() {
   const entry = 'block min-h-10 w-full rounded-lg px-3 text-left text-sm hover:bg-sunk';
   const run = (fn: () => void) => () => (setOpen(false), fn());
   const say = useStore.getState().say;
+  const save = async () => {
+    const { preview, doc } = useStore.getState();
+    try {
+      downloadBlob(`infradesk-${new Date().toLocaleDateString('sv')}.json`, await backup(preview?.before ?? doc));
+    } catch (e) {
+      say(`Sicherung nicht erstellt: ${(e as Error).message}`);
+    }
+  };
   const close = () => setDialog(undefined);
   return (
     <div ref={box} className="relative">
@@ -78,11 +90,16 @@ function Menu() {
           const f = e.target.files?.[0];
           e.target.value = '';
           if (!f) return;
-          const doc = parseDoc(await f.text());
-          if (!doc) return say('Diese Datei ist keine gültige InfraDesk-Sicherung.');
-          // Die Sicherung ersetzt den Plan, nicht den Kunden
-          useStore.getState().replaceDoc({ ...doc, company: useStore.getState().doc.company });
-          say('Sicherung geladen.');
+          say('Sicherung wird geladen …');
+          try {
+            const found = await readBackup(await f.text());
+            if (!found) return say('Diese Datei ist keine gültige InfraDesk-Sicherung.');
+            // Die Sicherung ersetzt den Plan, nicht den Kunden
+            useStore.getState().replaceDoc({ ...found.doc, company: useStore.getState().doc.company });
+            say(found.missing ? `Sicherung geladen. ${found.missing} Fotos oder Dokumente sind in der Datei nicht enthalten.` : 'Sicherung geladen.');
+          } catch (e) {
+            say(`Sicherung nicht geladen: ${(e as Error).message}`);
+          }
         }}
       />
       {dialog === 'ai' && <AiDialog onClose={close} />}
@@ -103,7 +120,7 @@ function Menu() {
             </div>
           ) : (
             <>
-              <button type="button" className={entry} onClick={run(() => download(`infradesk-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(useStore.getState().preview?.before ?? useStore.getState().doc, null, 2), 'application/json'))}>
+              <button type="button" className={entry} onClick={run(() => void save())}>
                 Als Datei sichern
               </button>
               {!readOnly && (
@@ -209,6 +226,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
   const searchOpen = useStore((s) => s.searchOpen);
   const taskId = useStore((s) => s.taskId);
   const serviceId = useStore((s) => s.serviceId);
+  const fileId = useStore((s) => s.fileId);
   const toast = useStore((s) => s.toast);
   const outageId = useStore((s) => s.outageId);
   const { set, undo, redo } = useStore.getState();
@@ -259,6 +277,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
       {view === 'devices' && <DevicesView />}
       {view === 'people' && <PeopleView />}
       {view === 'maintenance' && <MaintenanceView />}
+      {view === 'docs' && <DocsView />}
       {view === 'log' && <LogView />}
 
       <header className="absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-panel px-3 print:hidden">
@@ -278,10 +297,10 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
               aria-current={view === n.id ? 'page' : undefined}
               title={n.label}
               onClick={() => set({ view: n.id, ...(n.id === 'plan' && view === 'rack' ? { siteId: siteIdOf(doc.items.find((i) => i.id === useStore.getState().rackId)) } : {}), ...((n.id === 'plan' && view !== 'sites') || n.id === 'rack' ? {} : { selection: undefined }) })}
-              className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
             >
               <n.icon size={17} />
-              <span className="max-[1399px]:sr-only">{n.label}</span>
+              <span className="max-[1499px]:sr-only">{n.label}</span>
               {n.id === 'maintenance' && overdue > 0 && (
                 <span className="grid size-5 place-items-center rounded-full bg-[#c21d2e] text-[13px] font-semibold text-white" title={`${overdue} überfällig`}>
                   {overdue}
@@ -332,6 +351,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
       {connectFrom && <ConnectDialog key={connectFrom} from={connectFrom} />}
       {searchOpen && <SearchDialog />}
       {serviceId && <ServiceDialog key={serviceId} id={serviceId} />}
+      {fileId && <FileDialog key={fileId} id={fileId} />}
       {taskId && <TaskDialog key={taskId} id={taskId} />}
       {toast && (
         <div role="status" className="rise fixed print:hidden bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-panel shadow-xl">

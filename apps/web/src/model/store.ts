@@ -5,8 +5,8 @@ import {
   type Check, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
 } from '@infradesk/model';
 
-export type View = 'sites' | 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'log';
-export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink';
+export type View = 'sites' | 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'docs' | 'log';
+export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink' | 'file';
 export interface Selection {
   type: SelType;
   id: string;
@@ -17,11 +17,11 @@ export type SitesMode = 'schema' | 'map';
 const SITES_MODE = 'infradesk.sites';
 
 /** Prüft eine Sicherungsdatei. Liefert nur Pläne, die der Server auch annimmt. */
-export function parseDoc(raw: string): Doc | undefined {
+export function parseDoc(raw: unknown): Doc | undefined {
   try {
-    const d = JSON.parse(raw) as Doc;
+    const d = raw as Doc;
     if (d.version !== 1) return undefined;
-    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [], sites: d.sites ?? [], tunnels: d.tunnels ?? [], uplinks: d.uplinks ?? [] });
+    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [], sites: d.sites ?? [], tunnels: d.tunnels ?? [], uplinks: d.uplinks ?? [], files: d.files ?? [] });
     const doc = fromEntities(entities.map((e) => ({ ...e, data: parseEntity(e.kind, e.id, e.data) })));
     return docProblems(doc).length ? undefined : doc;
   } catch {
@@ -71,6 +71,7 @@ interface State {
   searchOpen: boolean;
   taskId?: string;
   serviceId?: string;
+  fileId?: string;
   preview?: Preview;
   toast?: { text: string; key: number };
 
@@ -166,7 +167,7 @@ export const useStore = create<State>()((set, get) => ({
         ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
         : {
             doc, tag: undefined, view: 'plan', siteId: MAIN, rackId: undefined, selection: undefined, traced: undefined,
-            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, editing: doc.rooms.length === 0 && !s.readOnly,
+            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, fileId: undefined, editing: doc.rooms.length === 0 && !s.readOnly,
           }),
       past: [],
       future: [],
@@ -191,7 +192,7 @@ const exists = (doc: Doc, sel?: Selection) => {
   if (!sel) return false;
   // Den ersten Standort gibt es immer
   if (sel.type === 'site' && sel.id === MAIN) return true;
-  const list = { site: doc.sites, tunnel: doc.tunnels, uplink: doc.uplinks, item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services };
+  const list = { site: doc.sites, tunnel: doc.tunnels, uplink: doc.uplinks, item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services, file: doc.files };
   return sel.type === 'port'
     ? !!resolvePort(doc, sel.id)
     : (list[sel.type] as { id: string }[]).some((x) => x.id === sel.id);
@@ -209,6 +210,7 @@ function clean(s: State, doc: Doc): Partial<State> {
     outageId: [...doc.devices, ...doc.tunnels, ...doc.uplinks].some((d) => d.id === s.outageId) ? s.outageId : undefined,
     connectFrom: s.connectFrom && resolvePort(doc, s.connectFrom) ? s.connectFrom : undefined,
     serviceId: doc.services.some((x) => x.id === s.serviceId) ? s.serviceId : undefined,
+    fileId: doc.files.some((x) => x.id === s.fileId) ? s.fileId : undefined,
     ...(rackGone ? { rackId: undefined, view: 'plan' as const } : {}),
   };
 }
