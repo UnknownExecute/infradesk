@@ -11,7 +11,7 @@ import { openData } from './settings';
 const [login = 'test', name = 'Test'] = process.argv.slice(2);
 const config = Config.from();
 if (!config.server || config.secondRequired) {
-  console.error('Das geht nur auf einem Testserver mit INFRADESK_SECOND_FACTOR=off.');
+  console.error('Das geht nur auf einem Testserver mit INFRADESK_TEST=on.');
   process.exit(1);
 }
 const DEMO = 'Beispielkunde';

@@ -1,3 +1,5 @@
+import { isPrivateIp } from '@infradesk/model';
+
 /** Mit `url` läuft InfraDesk auf einem Server unter dieser Adresse. Ohne antwortet es nur dem eigenen Computer. */
 export class Config {
   constructor(
@@ -5,15 +7,18 @@ export class Config {
     private readonly testing = false,
   ) {}
 
-  /** `second` = 'off' erlaubt auf einem Testserver hinter einem SSH-Tunnel die Anmeldung nur mit Passwort. */
-  static from(value = process.env.INFRADESK_URL, second = process.env.INFRADESK_SECOND_FACTOR) {
+  /** `test` = 'on' erlaubt auf einem Testserver im eigenen Netz die Anmeldung nur mit Passwort und ohne HTTPS. */
+  static from(value = process.env.INFRADESK_URL, test = process.env.INFRADESK_TEST) {
     if (!value) return new Config();
     const url = URL.canParse(value) ? new URL(value) : undefined;
+    const testing = test === 'on';
+    const local = url?.hostname === 'localhost';
+    const inside = local || (!!url && isPrivateIp(url.hostname));
     // Durch einen SSH-Tunnel ist auch http://localhost sicher
-    const safe = url && (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'));
+    const safe = url && (url.protocol === 'https:' || (url.protocol === 'http:' && (local || (testing && inside))));
     if (!safe || url.pathname !== '/') throw new Error('INFRADESK_URL muss so aussehen: https://infradesk.example.at');
-    if (second === 'off' && url.hostname !== 'localhost') throw new Error('INFRADESK_SECOND_FACTOR=off geht nur mit einer Adresse auf localhost.');
-    return new Config(url, second === 'off');
+    if (testing && !inside) throw new Error('INFRADESK_TEST=on geht nur mit localhost oder einer privaten IP-Adresse.');
+    return new Config(url, testing);
   }
   get server() {
     return !!this.url;
@@ -27,7 +32,7 @@ export class Config {
   }
   /**
    * Mit `__Host-` nimmt der Browser das Cookie nur über HTTPS und nur von genau dieser Adresse an.
-   * Cookies von localhost gelten für alle Ports, deshalb heißt es dort anders als beim InfraDesk auf dem eigenen Computer.
+   * Sonst gelten Cookies für alle Ports einer Adresse, deshalb heißt es dort anders als beim InfraDesk auf dem eigenen Computer.
    */
   get cookie() {
     return this.https ? '__Host-infradesk' : this.server ? 'infradesk-server' : 'infradesk';

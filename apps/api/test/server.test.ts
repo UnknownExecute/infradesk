@@ -97,10 +97,14 @@ describe('Auf einem Server', () => {
     expect([config.server, config.https, config.cookie]).toEqual([true, false, 'infradesk-server']);
   });
 
-  it('nur auf localhost lässt sich der zweite Faktor freiwillig machen', () => {
-    expect(Config.from('http://localhost:5290', 'off').secondRequired).toBe(false);
+  it('nur ein Testserver im eigenen Netz geht ohne zweiten Faktor und ohne HTTPS', () => {
+    const config = Config.from('http://10.10.71.53:5290', 'on');
+    expect([config.secondRequired, config.https, config.cookie]).toEqual([false, false, 'infradesk-server']);
+    expect(() => Config.from('http://10.10.71.53:5290', '')).toThrow('INFRADESK_URL');
+    expect(() => Config.from('http://8.8.8.8', 'on')).toThrow('INFRADESK_URL');
+    expect(Config.from('http://localhost:5290', 'on').secondRequired).toBe(false);
     expect(Config.from('http://localhost:5290', '').secondRequired).toBe(true);
-    expect(() => Config.from(URL_, 'off')).toThrow('nur mit einer Adresse auf localhost');
+    expect(() => Config.from(URL_, 'on')).toThrow('nur mit localhost');
   });
 
   it('eine falsche Adresse fällt sofort auf', () => {

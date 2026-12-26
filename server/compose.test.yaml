@@ -1,14 +1,14 @@
-# Testserver: kein Webserver, nur auf 127.0.0.1 erreichbar. Zugriff über einen SSH-Tunnel, siehe README.md.
+# Testserver ohne Webserver und HTTPS. Nur auf 127.0.0.1 erreichbar oder, mit ADDRESS, auf einer privaten Adresse. Siehe README.md.
 name: infradesk-test
 
 services:
   app:
     build: ..
     restart: unless-stopped
-    ports: ['127.0.0.1:${PORT:-5290}:5190']
+    ports: ['${ADDRESS:-127.0.0.1}:${PORT:-5290}:5190']
     environment:
-      INFRADESK_URL: http://localhost:${PORT:-5290}
-      INFRADESK_SECOND_FACTOR: 'off'
+      INFRADESK_URL: http://${ADDRESS:-localhost}:${PORT:-5290}
+      INFRADESK_TEST: 'on'
       INFRADESK_SECRET: ${SECRET:-}
       DATABASE_URL: postgres://infradesk:${DB_PASSWORD:?DB_PASSWORD fehlt in der Datei .env}@db:5432/infradesk
     read_only: true

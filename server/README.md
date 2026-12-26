@@ -54,16 +54,20 @@ Vorher sofort sichern. Dann die neuen Dateien über die alten kopieren, `.env` u
 
 ## Nur zum Testen, ohne Domain
 
-Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. Es lauscht nur auf `127.0.0.1` und braucht höchstens 2,3 GB Arbeitsspeicher. In `.env` reichen `DB_PASSWORD`, für Anbindungen `SECRET` und bei Bedarf `PORT` (sonst 5290).
+Neben anderen Projekten und ohne offene Ports geht es mit `compose.test.yaml`. Es lauscht ohne weitere Angabe nur auf `127.0.0.1` und braucht höchstens 2,3 GB Arbeitsspeicher. In `.env` reichen `DB_PASSWORD`, für Anbindungen `SECRET` und bei Bedarf `PORT` (sonst 5290).
 
 ```
 docker compose -f compose.test.yaml up -d --build
 docker compose -f compose.test.yaml exec app node --import tsx src/test-account.ts test "Test"
 ```
 
-Der zweite Befehl legt ein Testkonto als Administrator an und zeigt sein Passwort. Dazu kommt ein Kunde mit Beispieldaten. Hat das Konto schon ein Passwort, bekommt es ein neues. Der zweite Faktor ist hier freiwillig (`INFRADESK_SECOND_FACTOR: off`), das geht nur mit einer Adresse auf localhost.
+Der zweite Befehl legt ein Testkonto als Administrator an und zeigt sein Passwort. Dazu kommt ein Kunde mit Beispieldaten. Hat das Konto schon ein Passwort, bekommt es ein neues. Der zweite Faktor ist hier freiwillig (`INFRADESK_TEST: on`), das geht nur mit localhost oder einer privaten IP-Adresse.
 
-Auf dem eigenen Computer den Tunnel öffnen und das Fenster offen lassen, dann http://localhost:5290 aufrufen. Der Port muss auf beiden Seiten gleich sein:
+Es gibt zwei Wege zum Browser.
+
+**Direkt im eigenen Netz oder VPN:** In `.env` die private IP-Adresse des Servers als `ADDRESS` eintragen, zum Beispiel `ADDRESS=10.0.1.5`, dann `up -d`. InfraDesk ist unter `http://10.0.1.5:5290` erreichbar, auch für andere im selben Netz. Es gibt kein HTTPS, deshalb hier keine echten Kundendaten und keine Zugänge zu echten Geräten eintragen.
+
+**Über einen SSH-Tunnel, ohne `ADDRESS`:** Auf dem eigenen Computer den Tunnel öffnen und das Fenster offen lassen, dann http://localhost:5290 aufrufen. Der Port muss auf beiden Seiten gleich sein:
 
 ```
 ssh -N -L 5290:127.0.0.1:5290 benutzer@server

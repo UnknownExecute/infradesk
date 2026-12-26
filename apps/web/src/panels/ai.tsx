@@ -6,6 +6,19 @@ import { useStore } from '../model/store';
 import { decide, preview, useSync } from '../model/sync';
 import { Button, Dialog, IconButton, MARK, Segmented } from '../ui/kit';
 
+/** Ohne HTTPS gibt es im Browser nur den alten Weg in die Zwischenablage. */
+async function copy(text: string) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const area = document.createElement('textarea');
+  area.value = text;
+  // In einem offenen Dialog lässt sich nur auswählen, was darin liegt
+  (document.querySelector('dialog[open]') ?? document.body).append(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  if (!done) throw new Error('Kopieren ging nicht.');
+}
+
 const ACCESS: Record<AiAccess, string> = {
   off: 'Die KI sieht diesen Kunden nicht.',
   propose: 'Die KI darf den Plan lesen und Änderungen vorschlagen. In den Plan kommt nur, was du freigibst.',
@@ -19,7 +32,7 @@ export function CopyBlock({ label, text }: { label: string; text: string }) {
       <pre className="min-w-0 flex-1 py-1.5 text-[13px] break-all whitespace-pre-wrap">{text}</pre>
       <IconButton
         label={done ? 'Kopiert' : `${label} kopieren`}
-        onClick={() => void navigator.clipboard.writeText(text).then(() => (setDone(true), setTimeout(() => setDone(false), 2000)))}
+        onClick={() => void copy(text).then(() => (setDone(true), setTimeout(() => setDone(false), 2000)))}
       >
         {done ? <Check size={16} /> : <Copy size={16} />}
       </IconButton>
