@@ -4,7 +4,8 @@ import { stateQuery, useSession, type Tenant } from './api';
 import { App } from './App';
 import { useStore } from './model/store';
 import { openTenant, useSync } from './model/sync';
-import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, SecondFactorScreen, NoTenants } from './panels/access';
+import { ExpiredDialog, inviteToken, InviteScreen, LoginScreen, SecondFactorScreen, SsoCodeScreen, NoTenants } from './panels/access';
+import { ssoDone, SsoDoneScreen, ssoMessage, ssoStart, SsoStartScreen } from './panels/sso';
 import { Setup } from './panels/tenants';
 import { Button } from './ui/kit';
 import { useTheme } from './ui/useTheme';
@@ -29,12 +30,12 @@ export function Root() {
   const [failed, setFailed] = useState(false);
   const expired = useSession((s) => s.expired);
   const [invite] = useState(inviteToken);
-  const first = !invite && data?.user && !data.setup && !tenantId ? lastTenant(data.tenants)?.id : undefined;
+  const first = !invite && !ssoDone && !ssoStart && data?.user && !data.setup && !tenantId ? lastTenant(data.tenants)?.id : undefined;
 
   useEffect(() => {
     if (!data?.user) return;
     useStore.setState({ userName: data.user.name, admin: data.user.admin });
-    useSession.setState({ login: data.user.login ?? '' });
+    useSession.setState({ userId: data.user.id, login: data.user.login ?? '', hasPassword: data.user.hasPassword });
   }, [data?.user]);
   useEffect(() => {
     if (first && !failed) openTenant(first).catch(() => setFailed(true));
@@ -55,7 +56,8 @@ export function Root() {
     return () => window.removeEventListener('hashchange', changed);
   }, []);
 
-  if (invite) return <InviteScreen token={invite} />;
+  if (ssoStart) return <SsoStartScreen start={ssoStart} />;
+  if (invite) return <InviteScreen token={invite} providers={data?.sso ?? []} />;
   if (tenantId)
     return (
       <>
@@ -75,7 +77,9 @@ export function Root() {
         </div>
       </main>
     );
-  if (data?.login && !data.user) return <LoginScreen />;
+  if (data?.waiting) return <SsoCodeScreen />;
+  if (data?.login && !data.user) return <LoginScreen providers={data.sso} message={ssoMessage} />;
+  if (data && ssoDone) return <SsoDoneScreen />;
   if (data?.setup) return <SecondFactorScreen />;
   if (data?.user && !data.user.admin && !data.tenants.length) return <NoTenants name={data.user.name} />;
   if (data && (!data.user || !data.tenants.length)) return <Setup userName={data.user?.name} server={data.server} />;

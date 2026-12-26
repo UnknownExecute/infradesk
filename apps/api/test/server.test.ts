@@ -45,7 +45,7 @@ afterAll(async () => {
 
 describe('Auf einem Server', () => {
   it('lässt sich nichts ohne Anmeldung einrichten', async () => {
-    expect((await call('GET', '/api/state')).body).toEqual({ login: true, server: true, secondRequired: true, setup: false, user: null, tenants: [] });
+    expect((await call('GET', '/api/state')).body).toEqual({ login: true, server: true, secondRequired: true, setup: false, waiting: false, sso: [], user: null, tenants: [] });
     expect((await call('PUT', '/api/me', { name: 'Fremd' })).status).toBe(401);
     expect((await call('POST', '/api/auth/enable', { login: 'fremd', password: SECRET })).status).toBe(409);
     expect((await call('POST', '/api/tenants', { name: 'X', template: 'demo' })).status).toBe(401);

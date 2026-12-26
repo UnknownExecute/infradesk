@@ -34,6 +34,17 @@ Ohne Anmeldung arbeitet jeder an diesem Computer mit allen Daten. Im Menü oben 
 - Unter „Dein Konto“ richtet jeder einen zweiten Faktor mit einer Authenticator-App ein. Auf einem Server ist er Pflicht.
 - Anmeldungen und geänderte Rechte stehen im Zugriffsprotokoll.
 
+### Mit dem Firmenkonto anmelden (SSO)
+
+Unter „Benutzer und Rechte“, „Anmeldung über SSO“ richtet ein Administrator Anbieter für OpenID Connect ein, zum Beispiel Microsoft 365 (Entra ID) oder Keycloak. Auch mehrere gleichzeitig gehen. Dort steht auch die Umleitungs-Adresse, die der Anbieter braucht.
+
+- Wer hinein darf, bestimmst weiter du: Ein Benutzer verbindet sein Firmenkonto über seinen Einladungslink oder, wenn er schon ein Passwort hat, unter „Dein Konto“. InfraDesk verbindet nie von selbst anhand der E-Mail-Adresse, weil sie sich bei manchen Anbietern frei wählen lässt.
+- Die Anmeldung mit Passwort bleibt möglich. Mindestens ein Administrator muss ein Passwort haben, damit ihr bei einem Ausfall des Anbieters noch hineinkommt.
+- Prüft der Anbieter den zweiten Faktor, kreuzt du das an, und InfraDesk fragt nicht noch einmal.
+- Über SSO ist nach höchstens 12 Stunden eine neue Anmeldung nötig. Ein beim Anbieter gesperrtes Konto ist spätestens dann draußen. Schlüssel für KI-Programme gelten weiter, bis der Benutzer auch in InfraDesk gesperrt ist.
+- Microsoft nimmt als Umleitung nur `https://` oder `http://localhost` an. Ein Client-Geheimnis läuft dort ab, dann trägst du beim Anbieter in InfraDesk ein neues ein.
+- Klappt eine Anmeldung nicht, steht der Grund im Zugriffsprotokoll.
+
 Kommt der einzige Administrator nicht mehr hinein: InfraDesk beenden, im Ordner von InfraDesk `npx pnpm@10.28.0 reset-password <Anmeldename>` ausführen und nach dem Start den angezeigten Link öffnen. Das entfernt auch seinen zweiten Faktor.
 
 ## Kabel stecken
@@ -101,7 +112,7 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `sso.service.ts` meldet über OpenID Connect an, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.

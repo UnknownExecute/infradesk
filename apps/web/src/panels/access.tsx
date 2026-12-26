@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { encode } from 'uqr';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, stateQuery, useSession, type Role } from '../api';
+import { api, stateQuery, useSession, type AppState, type Role } from '../api';
 import { useStore } from '../model/store';
 import { flush, restart } from '../model/sync';
 import { Button, Dialog, Field } from '../ui/kit';
 import { CopyBlock } from './ai';
+import { SsoAgain, SsoProviders, SsoSettings, SsoSignIn } from './sso';
 import { Problem, saveName } from './tenants';
 
 const submit = (fn: () => void) => (e: FormEvent) => (e.preventDefault(), fn());
@@ -76,7 +77,28 @@ function CodeField({ value, onChange, label }: { value: string; onChange: (v: st
 }
 const CODE_LABEL = 'Code aus der App oder ein Ersatzcode';
 
-export function LoginScreen() {
+/** Nach der Anmeldung über SSO, wenn der Anbieter keinen zweiten Faktor prüft */
+export function SsoCodeScreen() {
+  const client = useQueryClient();
+  const [code, setCode] = useState('');
+  const reload = () => void client.invalidateQueries(stateQuery);
+  const enter = useMutation({ mutationFn: () => api('POST', '/auth/sso/code', { code }), onSuccess: reload, onError: () => setCode('') });
+  const back = useMutation({ mutationFn: () => api('POST', '/auth/logout'), onSuccess: reload });
+  return (
+    <Gate title="Noch ein Code" text="Öffne die Authenticator-App auf deinem Handy." onSubmit={() => enter.mutate()}>
+      <CodeField label={CODE_LABEL} value={code} onChange={setCode} />
+      <Problem error={enter.error ?? back.error} />
+      <Button type="submit" variant="solid" className="w-full" disabled={enter.isPending}>
+        Anmelden
+      </Button>
+      <Button variant="ghost" className="w-full" onClick={() => back.mutate()}>
+        Zurück
+      </Button>
+    </Gate>
+  );
+}
+
+export function LoginScreen({ providers, message }: { providers: AppState['sso']; message?: string }) {
   const client = useQueryClient();
   const [login, setLogin] = useState('');
   const { password, setPassword, code, setCode, asked, enter, back } = useSignIn(login, () => void client.invalidateQueries(stateQuery));
@@ -95,6 +117,11 @@ export function LoginScreen() {
     );
   return (
     <Gate title="Anmelden" onSubmit={() => enter.mutate()}>
+      {message && !enter.error && (
+        <p role="alert" className="text-sm text-bad">
+          {message}
+        </p>
+      )}
       <Field label="Anmeldename">
         <input autoFocus required autoComplete="username" autoCapitalize="none" spellCheck={false} className="field" value={login} onChange={(e) => setLogin(e.target.value)} />
       </Field>
@@ -105,6 +132,7 @@ export function LoginScreen() {
       <Button type="submit" variant="solid" className="w-full" disabled={enter.isPending}>
         Anmelden
       </Button>
+      <SsoSignIn providers={providers} />
       <p className="text-sm text-soft">Passwort vergessen oder Handy verloren? Ein Administrator kann dir helfen.</p>
     </Gate>
   );
@@ -112,11 +140,12 @@ export function LoginScreen() {
 
 /** Die Anmeldung ist abgelaufen, während der Plan offen war. */
 export function ExpiredDialog() {
-  const login = useSession((s) => s.login);
-  const { password, setPassword, code, setCode, asked, enter } = useSignIn(login, () => {
+  const { login, hasPassword } = useSession();
+  const done = () => {
     useSession.setState({ expired: false });
     void flush();
-  });
+  };
+  const { password, setPassword, code, setCode, asked, enter } = useSignIn(login, done);
   return (
     <Dialog title="Bitte wieder anmelden" onClose={() => {}}>
       <form className="space-y-4" onSubmit={submit(() => enter.mutate())}>
@@ -124,19 +153,22 @@ export function ExpiredDialog() {
         <input type="hidden" autoComplete="username" value={login} />
         {asked ? (
           <CodeField label={CODE_LABEL} value={code} onChange={setCode} />
-        ) : (
+        ) : hasPassword ? (
           <Field label={`Passwort für ${login}`}>
             <input autoFocus type="password" required autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
-        )}
+        ) : null}
         <Problem error={enter.error} />
+        {!asked && <SsoAgain onDone={done} />}
         <div className="flex justify-between gap-2">
           <Button variant="ghost" onClick={restart}>
             Andere Person
           </Button>
-          <Button type="submit" variant="solid" disabled={enter.isPending}>
-            Anmelden
-          </Button>
+          {hasPassword && (
+            <Button type="submit" variant="solid" disabled={enter.isPending}>
+              Anmelden
+            </Button>
+          )}
         </div>
       </form>
     </Dialog>
@@ -204,7 +236,7 @@ export function SecondFactorScreen() {
   );
 }
 
-function SecondFactorSettings({ active, required }: { active: boolean; required: boolean }) {
+function SecondFactorSettings({ active, required, hasPassword }: { active: boolean; required: boolean; hasPassword: boolean }) {
   const client = useQueryClient();
   const [password, setPassword] = useState('');
   const reload = () => {
@@ -228,13 +260,14 @@ function SecondFactorSettings({ active, required }: { active: boolean; required:
       ) : (
         <>
           <p className="text-soft">{active ? 'Eingerichtet. Beim Anmelden wird zusätzlich ein Code aus deiner App verlangt.' : 'Beim Anmelden wird zusätzlich ein Code aus einer App auf deinem Handy verlangt. Ein gestohlenes Passwort reicht dann nicht mehr.'}</p>
-          {active && (
+          {active && !hasPassword && <p className="text-sm text-soft">Neues Handy? Ein Administrator kann den zweiten Faktor entfernen, danach richtest du ihn neu ein.</p>}
+          {active && hasPassword && (
             <Field label="Zum Ändern dein Passwort">
               <input type="password" autoComplete="current-password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
           )}
           <Problem error={start.error ?? remove.error} />
-          <div className="flex justify-end gap-2">
+          <div className={`flex justify-end gap-2 ${active && !hasPassword ? 'hidden' : ''}`}>
             {active && !required && (
               <Button variant="danger" disabled={!password || remove.isPending} onClick={() => remove.mutate()}>
                 Entfernen
@@ -253,8 +286,8 @@ function SecondFactorSettings({ active, required }: { active: boolean; required:
 const INVITE = '#einladung=';
 export const inviteToken = () => (location.hash.startsWith(INVITE) ? location.hash.slice(INVITE.length) : undefined);
 
-export function InviteScreen({ token }: { token: string }) {
-  const who = useQuery({ queryKey: ['invite', token], queryFn: () => api<{ name: string; login: string }>('POST', '/auth/invite', { token }), retry: false, refetchOnWindowFocus: false });
+export function InviteScreen({ token, providers }: { token: string; providers: AppState['sso'] }) {
+  const who = useQuery({ queryKey: ['invite', token], queryFn: () => api<{ name: string; login: string; sso: boolean }>('POST', '/auth/invite', { token }), retry: false, refetchOnWindowFocus: false });
   const [password, setPassword] = useState<[string, string]>(['', '']);
   const leave = () => {
     history.replaceState(null, '', '/');
@@ -269,13 +302,14 @@ export function InviteScreen({ token }: { token: string }) {
       </Gate>
     );
   return (
-    <Gate title={`Hallo ${who.data.name}`} text={<>Wähle dein Passwort. Dein Anmeldename ist <b className="text-ink">{who.data.login}</b>.</>} onSubmit={() => accept.mutate()}>
+    <Gate title={`Hallo ${who.data.name}`} text={<>Wähle dein Passwort{who.data.sso && providers.length > 0 && ' oder melde dich mit deinem Firmenkonto an'}. Dein Anmeldename ist <b className="text-ink">{who.data.login}</b>.</>} onSubmit={() => accept.mutate()}>
       <input type="hidden" autoComplete="username" value={who.data.login} />
       <NewPassword value={password} onChange={setPassword} />
       <Problem error={accept.error} />
       <Button type="submit" variant="solid" className="w-full" disabled={accept.isPending || !fits(password)}>
         Loslegen
       </Button>
+      {who.data.sso && <SsoSignIn providers={providers} invite={token} />}
     </Gate>
   );
 }
@@ -383,8 +417,9 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
-      {data?.login && <SecondFactorSettings active={!!data.user?.second} required={data.secondRequired} />}
-      {data?.login && <PasswordForm />}
+      {data?.login && <SsoSettings hasPassword={!!data.user?.hasPassword} />}
+      {data?.login && <SecondFactorSettings active={!!data.user?.second} required={data.secondRequired} hasPassword={!!data.user?.hasPassword} />}
+      {data?.login && data.user?.hasPassword && <PasswordForm />}
     </Dialog>
   );
 }
@@ -401,16 +436,24 @@ interface AccountInput {
 interface Account extends AccountInput {
   id: string;
   ready: boolean;
+  hasPassword: boolean;
+  sso: string[];
   second: boolean;
 }
 const EMPTY: AccountInput = { name: '', login: '', admin: false, disabled: false, roles: {} };
 const when = new Intl.DateTimeFormat('de-AT', { dateStyle: 'short', timeStyle: 'short' });
 
-function LinkBox({ name, token }: { name: string; token: string }) {
+interface Link {
+  name: string;
+  token: string;
+  /** Der Link gilt auch für ein SSO-Konto */
+  sso: boolean;
+}
+function LinkBox({ name, token, sso }: Link) {
   return (
     <div className="space-y-2 rounded-xl border border-line p-4">
       <p>
-        Gib <b>{name}</b> diesen Link. Damit lässt sich einmal ein Passwort wählen, sieben Tage lang. Er wird nur jetzt angezeigt.
+        Gib <b>{name}</b> diesen Link. Damit lässt sich einmal ein Passwort wählen{sso && ' oder ein SSO-Konto verbinden'}, sieben Tage lang. Er wird nur jetzt angezeigt.
       </p>
       <CopyBlock label="Link" text={`${location.origin}/${INVITE}${token}`} />
       {['localhost', '127.0.0.1'].includes(location.hostname) && <p className="text-sm text-soft">InfraDesk läuft nur auf diesem Computer, deshalb funktioniert auch der Link nur hier.</p>}
@@ -418,20 +461,21 @@ function LinkBox({ name, token }: { name: string; token: string }) {
   );
 }
 
-function AccountForm({ account, onDone }: { account?: Account; onDone: (link?: { name: string; token: string }) => void }) {
+function AccountForm({ account, onDone }: { account?: Account; onDone: (link?: Link) => void }) {
   const client = useQueryClient();
   const { data } = useQuery({ ...stateQuery, refetchOnWindowFocus: false });
   const [v, setV] = useState<AccountInput>(account ? { name: account.name, login: account.login, admin: account.admin, disabled: account.disabled, roles: account.roles } : EMPTY);
+  const sso = !!data?.sso.length;
   const patch = (p: Partial<AccountInput>) => setV({ ...v, ...p });
   const reload = () => Promise.all([client.invalidateQueries({ queryKey: ['users'] }), client.invalidateQueries(stateQuery)]);
   const save = useMutation({
     mutationFn: () => (account ? api<{ token?: string }>('PUT', `/users/${account.id}`, v) : api<{ token?: string }>('POST', '/users', v)),
     onSuccess: async (r) => {
       await reload();
-      onDone(r.token ? { name: v.name, token: r.token } : undefined);
+      onDone(r.token ? { name: v.name, token: r.token, sso } : undefined);
     },
   });
-  const invite = useMutation({ mutationFn: () => api<{ token: string }>('POST', `/users/${account!.id}/invite`), onSuccess: (r) => onDone({ name: account!.name, token: r.token }) });
+  const invite = useMutation({ mutationFn: () => api<{ token: string }>('POST', `/users/${account!.id}/invite`), onSuccess: (r) => onDone({ name: account!.name, token: r.token, sso: sso && !account!.hasPassword && !account!.second }) });
   const reset = useMutation({
     mutationFn: () => api('POST', `/users/${account!.id}/second/reset`),
     onSuccess: async () => {
@@ -495,7 +539,7 @@ function AccountForm({ account, onDone }: { account?: Account; onDone: (link?: {
         <div className="flex flex-wrap gap-2">
           {account && !account.disabled && (
             <Button disabled={invite.isPending} onClick={() => invite.mutate()}>
-              {account.ready ? 'Link für neues Passwort' : 'Neuer Einladungslink'}
+              {account.hasPassword ? 'Link für neues Passwort' : 'Neuer Einladungslink'}
             </Button>
           )}
           {account?.second && (
@@ -530,7 +574,8 @@ function AccessLog() {
 
 export function UsersDialog({ onClose }: { onClose: () => void }) {
   const [edit, setEdit] = useState<Account | 'new'>();
-  const [link, setLink] = useState<{ name: string; token: string }>();
+  const [link, setLink] = useState<Link>();
+  const [sso, setSso] = useState(false);
   const [log, setLog] = useState(false);
   const { data, error } = useQuery({ queryKey: ['users'], queryFn: () => api<Account[]>('GET', '/users') });
   const tenants = useQuery({ ...stateQuery, refetchOnWindowFocus: false }).data?.tenants ?? [];
@@ -540,8 +585,10 @@ export function UsersDialog({ onClose }: { onClose: () => void }) {
     return tenants.filter((t) => a.roles[t.id]).map((t) => (a.roles[t.id] === 'edit' ? t.name : `${t.name} (nur ansehen)`)).join(', ') || 'Kein Kunde';
   };
   return (
-    <Dialog title={edit === 'new' ? 'Neuer Benutzer' : edit ? edit.name : 'Benutzer und Rechte'} onClose={onClose} wide>
-      {edit ? (
+    <Dialog title={sso ? 'Anmeldung über SSO' : edit === 'new' ? 'Neuer Benutzer' : edit ? edit.name : 'Benutzer und Rechte'} onClose={onClose} wide>
+      {sso ? (
+        <SsoProviders onBack={() => setSso(false)} />
+      ) : edit ? (
         <AccountForm
           account={edit === 'new' ? undefined : edit}
           onDone={(l) => {
@@ -559,7 +606,7 @@ export function UsersDialog({ onClose }: { onClose: () => void }) {
                 <button type="button" onClick={() => (setLink(undefined), setEdit(a))} className={`flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-sunk ${a.disabled ? 'text-soft' : ''}`}>
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">{a.name}</span>
-                    <span className="block truncate text-sm text-soft">{a.login}</span>
+                    <span className="block truncate text-sm text-soft">{[a.login, ...a.sso].join(', ')}</span>
                   </span>
                   <span className="max-w-[55%] text-right text-sm">
                     {rights(a)}
@@ -570,9 +617,14 @@ export function UsersDialog({ onClose }: { onClose: () => void }) {
             ))}
           </ul>
           <div className="flex flex-wrap justify-between gap-2">
-            <Button variant="ghost" aria-expanded={log} onClick={() => setLog(!log)}>
-              {log ? 'Zugriffsprotokoll ausblenden' : 'Zugriffsprotokoll'}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" aria-expanded={log} onClick={() => setLog(!log)}>
+                {log ? 'Zugriffsprotokoll ausblenden' : 'Zugriffsprotokoll'}
+              </Button>
+              <Button variant="ghost" onClick={() => (setLink(undefined), setSso(true))}>
+                Anmeldung über SSO
+              </Button>
+            </div>
             <Button variant="solid" icon={<Plus size={16} />} onClick={() => (setLink(undefined), setEdit('new'))}>
               Neuer Benutzer
             </Button>

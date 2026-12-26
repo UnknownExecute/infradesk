@@ -1,7 +1,8 @@
 import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Inject, Injectable, NotFoundException, SetMetadata, UnauthorizedException, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { AuthService, type Role, type User } from './auth.service';
+import type { Config } from './config';
 
 /** Wer eine Adresse aufrufen darf. 'signed-in' geht auch vor dem Einrichten des zweiten Faktors. 'view' und 'edit' gelten für den Kunden in der Adresse. */
 export type Access = 'public' | 'signed-in' | 'user' | 'view' | 'edit' | 'admin';
@@ -16,6 +17,11 @@ export const MyRole = createParamDecorator((_: unknown, context: ExecutionContex
 export function sessionToken(req: Request, name: string) {
   const start = `${name}=`;
   return req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(start))?.slice(start.length);
+}
+
+/** Der Schlüssel steht nur in einem Cookie, das Skripte der Seite nicht lesen können. */
+export function setSession(res: Response, { cookie, https }: Config, token: string) {
+  res.cookie(cookie, token, { httpOnly: true, secure: https, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

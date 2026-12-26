@@ -11,7 +11,7 @@ export class ApiError extends Error {
 }
 
 /** Die Anmeldung ist abgelaufen, der Plan bleibt aber offen, damit nichts verloren geht. */
-export const useSession = create<{ login: string; expired: boolean }>()(() => ({ login: '', expired: false }));
+export const useSession = create<{ userId: string; login: string; hasPassword: boolean; expired: boolean }>()(() => ({ userId: '', login: '', hasPassword: true, expired: false }));
 
 /** Wirft `ApiError`, wenn der Dienst antwortet, und einen anderen Fehler, wenn er nicht erreichbar ist. */
 export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -51,7 +51,11 @@ export interface AppState {
   secondRequired: boolean;
   /** Der zweite Faktor muss noch eingerichtet werden */
   setup: boolean;
-  user: { id: string; name: string; login: string | null; admin: boolean; second: boolean } | null;
+  /** Über SSO angemeldet, der Code aus der App fehlt noch */
+  waiting: boolean;
+  /** Anbieter für die Anmeldung über SSO */
+  sso: { id: string; name: string }[];
+  user: { id: string; name: string; login: string | null; admin: boolean; second: boolean; hasPassword: boolean } | null;
   tenants: Tenant[];
 }
 export const stateQuery = { queryKey: ['state'], queryFn: () => api<AppState>('GET', '/state') };
