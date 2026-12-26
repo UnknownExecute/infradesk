@@ -16,7 +16,7 @@ test('Proxmox und Firewall anbinden und übernehmen', async ({ page }) => {
   await page.route('**/connections', (r) => {
     if (r.request().method() === 'GET') return r.fulfill({ json: { ready: true, connections: list } });
     expect(r.request().postDataJSON()).toMatchObject({ kind: 'proxmox', user: 'infradesk@pve!lesen', fingerprint: print });
-    const base = { port: 8006, sites: null, choices: null, fetchedAt: '2026-12-25T20:00:00Z', error: null };
+    const base = { port: 8006, sites: null, choices: null, fetchedAt: '2026-12-25T20:00:00Z', error: null, agentId: null, every: 0, failures: 0 };
     list.push(
       { ...base, id: 'a', kind: 'proxmox', host: '10.0.40.11', found: { notes: [], tunnels: [], machines: [
         { key: 'pve9', category: 'server', name: 'pve9', ip: '10.0.40.19', online: true, system: { name: 'Proxmox VE', product: 'proxmox-ve', version: '9.1.4' }, services: [{ kind: 'vm', name: 'Webserver', product: 'debian', version: '13', running: true }] },

@@ -74,8 +74,9 @@ export const realNetwork: Network = {
 /** Private Netze, in denen dieser Computer steht, als Vorschlag für den Scan */
 export const ownNetworks = () => [
   ...new Set(
-    Object.values(networkInterfaces())
-      .flat()
+    Object.entries(networkInterfaces())
+      // Netze von Docker gibt es nur in diesem Computer
+      .flatMap(([name, list]) => (/^(docker|br-|veth)/.test(name) ? [] : list))
       .filter((a) => a && a.family === 'IPv4' && !a.internal && isPrivateIp(a.address))
       .map((a) => {
         const bits = Math.max(24, Number(a!.cidr?.split('/')[1] ?? 24));

@@ -9,10 +9,11 @@ import { api } from '../api';
 import { locked, showDevice, useStore } from '../model/store';
 import { useSync } from '../model/sync';
 import { Button, Dialog, Field } from '../ui/kit';
+import { AgentSelect, useAgents } from './agents';
 import { Table, TD, TR } from './tables';
 
 interface ScanState {
-  /** Läuft auf einem Server und kann deshalb nicht scannen */
+  /** Läuft auf einem Server und sucht deshalb über ein Programm beim Kunden */
   server: boolean;
   running?: { network: string; done: number; total: number };
   last: { network: string; at: string; error: string | null } | null;
@@ -156,17 +157,21 @@ export function NetworkTab() {
     queryFn: () => api<ScanState>('GET', `/tenants/${tenantId}/scan`),
     refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
   });
+  const agents = useAgents();
+  const [picked, setPicked] = useState('');
   const [typed, setTyped] = useState<string>();
   const [adopt, setAdopt] = useState<FoundHost>();
   const [ignored, setIgnored] = useState(false);
   const reload = () => client.invalidateQueries({ queryKey: key });
-  const start = useMutation({ mutationFn: (network: string) => api('POST', `/tenants/${tenantId}/scan`, { network }), onSettled: reload });
+  const start = useMutation({ mutationFn: (network: string) => api('POST', `/tenants/${tenantId}/scan`, { network, agent: agent?.id }), onSettled: reload });
   const stop = useMutation({ mutationFn: () => api('POST', `/tenants/${tenantId}/scan/stop`) });
   const ignore = useMutation({ mutationFn: (h: FoundHost) => api('POST', `/tenants/${tenantId}/scan/ignore`, { key: h.key, ignored: !h.ignored }), onSettled: reload });
   const admin = useStore((s) => s.admin);
   const readOnly = useStore((s) => s.readOnly);
   if (!data) return null;
   const { running, last } = data;
+  const agent = agents.find((a) => a.id === picked) ?? agents.find((a) => a.online);
+  const networks = data.server ? (agent?.networks ?? []) : data.networks;
   const network = typed ?? last?.network ?? '';
   const matches = matchHosts(doc, data.hosts)
     .filter((m) => m.host.ignored === ignored)
@@ -175,8 +180,11 @@ export function NetworkTab() {
   const hidden = data.hosts.filter((h) => h.ignored).length;
   return (
     <>
-      {data.server ? (
-        <p className="mb-4 text-soft">Scannen geht nur, wenn InfraDesk auf einem Computer im Netz des Kunden läuft.</p>
+      {data.server && !agent ? (
+        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl bg-sunk p-4">
+          <p className="min-w-60 flex-1 text-sm">{agents.length ? 'Das Programm beim Kunden ist gerade nicht verbunden. Bis dahin geht kein Scan.' : 'Für den Scan muss im Netz des Kunden das kleine Programm von InfraDesk laufen.'}</p>
+          <Button onClick={() => useStore.setState({ devicesTab: 'connections' })}>{agents.length ? 'Programme ansehen' : 'Programm einrichten'}</Button>
+        </div>
       ) : admin ? (
         <form
           className="mb-6 flex flex-wrap items-end gap-3 rounded-xl bg-sunk p-4"
@@ -185,11 +193,12 @@ export function NetworkTab() {
             start.mutate(network);
           }}
         >
+          {data.server && !running && <AgentSelect label="Von wo?" agents={agents} value={agent?.id ?? ''} onChange={setPicked} />}
           <Field label="Netz">
             <input required list="networks" className="field w-56" placeholder="192.168.1.0/24" value={running?.network ?? network} disabled={!!running} onChange={(e) => setTyped(e.target.value)} />
           </Field>
           <datalist id="networks">
-            {data.networks.map((n) => (
+            {networks.map((n) => (
               <option key={n} value={n} />
             ))}
           </datalist>
@@ -208,7 +217,7 @@ export function NetworkTab() {
               <Button type="submit" variant="solid" icon={<Radar size={16} />} disabled={start.isPending || !network.trim()}>
                 Scannen
               </Button>
-              <p className="min-w-60 flex-1 text-sm text-soft">Dieser Computer muss in dem Netz stehen oder es über VPN erreichen. Scanne nur Netze, für die du zuständig bist.</p>
+              <p className="min-w-60 flex-1 text-sm text-soft">{data.server ? 'Das Programm' : 'Dieser Computer'} muss in dem Netz stehen oder es über VPN erreichen. Scanne nur Netze, für die du zuständig bist.</p>
             </>
           )}
           {start.error && (

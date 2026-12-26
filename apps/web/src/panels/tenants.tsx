@@ -6,6 +6,7 @@ import { api, stateQuery, type Tenant } from '../api';
 import { useStore } from '../model/store';
 import { openTenant, useSync } from '../model/sync';
 import { Button, Dialog, Field, Segmented } from '../ui/kit';
+import { AlertCount } from './alerts';
 
 type Template = 'empty' | 'demo';
 
@@ -160,6 +161,7 @@ export function TenantMenu() {
               <li key={t.id}>
                 <button type="button" aria-current={t.id === current || undefined} className={entry} onClick={() => pick(t.id)}>
                   <span className="min-w-0 flex-1 truncate">{t.id === current ? company : t.name}</span>
+                  <AlertCount tenantId={t.id} />
                   {t.id === current && <Check size={16} />}
                 </button>
               </li>

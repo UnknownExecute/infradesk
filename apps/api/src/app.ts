@@ -4,6 +4,8 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { AgentsController } from './agents.controller';
+import { AgentsService } from './agents.service';
 import { ApiController } from './api.controller';
 import { AuthController } from './auth.controller';
 import { AccessGuard } from './auth.guard';
@@ -18,14 +20,16 @@ import { SupportService } from './support.service';
 import { ConnectionsController } from './connections.controller';
 import { ConnectionsService } from './connections.service';
 import { Vault } from './vault';
+import { WatchController } from './watch.controller';
+import { WatchService } from './watch.service';
 
 @Module({})
 class AppModule {
   static with(db: Db, network: Network, config: Config, vault: Vault): DynamicModule {
     return {
       module: AppModule,
-      controllers: [ApiController, AuthController, ConnectionsController],
-      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
+      controllers: [ApiController, AuthController, ConnectionsController, AgentsController, WatchController],
+      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, AgentsService, WatchService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }
@@ -75,7 +79,7 @@ export async function createApp(db: Db, webDir?: string, network = realNetwork, 
   app.use(headers(config), onlyKnown(config));
   app.use('/api', (_: Request, res: Response, next: NextFunction) => (res.set('Cache-Control', 'no-store'), next()));
   app.useBodyParser('json', { limit: '20mb' });
-  app.use('/mcp', mcpHandler(app.get(AuthService), app.get(PlansService), app.get(SupportService), app.get(ScanService)));
+  app.use('/mcp', mcpHandler(app.get(AuthService), app.get(PlansService), app.get(SupportService), app.get(ScanService), app.get(WatchService)));
   if (webDir && existsSync(webDir)) app.useStaticAssets(webDir);
   return app;
 }

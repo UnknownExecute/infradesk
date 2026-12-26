@@ -11,6 +11,8 @@ import type { AuthService, User } from './auth.service';
 import type { PlansService, Tenant } from './plans.service';
 import type { ScanService } from './scan.service';
 import type { SupportService } from './support.service';
+import { VERSION } from './version';
+import type { WatchService } from './watch.service';
 
 const INSTRUCTIONS = `InfraDesk dokumentiert die IT von Firmen: Räume, Schreibtische, Personen, Schränke, Geräte, Verkabelung, Dienste und Wartung, dazu mehrere Standorte mit Firewalls, Internetleitungen und Tunneln.
 Jeder Kunde ist streng getrennt. Beginne mit list_customers und gib "customer" bei jedem weiteren Aufruf an.
@@ -73,8 +75,8 @@ const serviceInfo = (doc: Doc, s: Service, cycles: Record<string, Cycle[]>) => {
 };
 const cyclesFor = (services: Service[], source: SupportService) => source.cycles(services.map((s) => s.product).filter((p) => p !== undefined));
 
-function createServer(plans: PlansService, versions: SupportService, scans: ScanService, user: User) {
-  const server = new McpServer({ name: 'infradesk', version: '0.9.1' }, { instructions: INSTRUCTIONS });
+function createServer(plans: PlansService, versions: SupportService, scans: ScanService, watch: WatchService, user: User) {
+  const server = new McpServer({ name: 'infradesk', version: VERSION }, { instructions: INSTRUCTIONS });
 
   /** Nur Kunden, die der Benutzer für die KI freigegeben hat */
   const allowed = async () => (await plans.tenants(user)).filter((t) => t.ai !== 'off');
@@ -213,6 +215,11 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
       last: s.last && `${s.last.date} ${s.last.by}, ${s.last.check!.result === 'ok' ? 'in Ordnung' : 'Mängel'}`,
     })));
 
+  tool('get_warnings', 'Warnungen ansehen', 'Was gerade nicht stimmt: ausgefallene Geräte, Tunnel, VMs und Dienste, fehlende Sicherheitsupdates, fällige Wartungen. bad: ausgefallen, warn: bald kümmern, info: steht an. Ausfälle kommen aus den Anbindungen, die der Benutzer eingerichtet hat. Ohne Anbindung heißt leer nicht, dass alles läuft.', z.object({ customer }), true, async (a) => {
+    const { alerts } = await watch.alerts((await tenant(a.customer)).id);
+    return alerts.filter((x) => !x.resolvedAt).map((x) => drop({ level: x.level, title: x.title, details: x.text, since: x.since, muted_by: x.mutedBy ?? undefined }));
+  });
+
   tool('get_scan_results', 'Ergebnis des Netzwerkscans', 'Was der letzte Scan im Netz gefunden hat, verglichen mit dem Plan. new: fehlt im Plan, moved: andere IP als im Plan, conflict: fremdes Gerät unter dieser IP, no-mac: MAC-Adresse fehlt im Plan. Den Scan startet nur der Benutzer (Geräte, „Im Netz gefunden“). Ordne nichts nur nach Vermutung zu.', z.object({ customer }), true, async (a) => {
     const t = await tenant(a.customer);
     const [{ last, hosts }, { doc: d }] = await Promise.all([scans.status(t.id), plans.plan(t.id)]);
@@ -272,8 +279,8 @@ function createServer(plans: PlansService, versions: SupportService, scans: Scan
 }
 
 /** Ohne Sitzungen: Jede Anfrage bekommt ihren eigenen Server, der Stand liegt in der Datenbank. */
-export function mcpHandler(auth: AuthService, plans: PlansService, versions: SupportService, scans: ScanService) {
-  const handle = toNodeHandler(createMcpHandler(({ authInfo }) => createServer(plans, versions, scans, authInfo!.extra!.user as User)));
+export function mcpHandler(auth: AuthService, plans: PlansService, versions: SupportService, scans: ScanService, watch: WatchService) {
+  const handle = toNodeHandler(createMcpHandler(({ authInfo }) => createServer(plans, versions, scans, watch, authInfo!.extra!.user as User)));
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];

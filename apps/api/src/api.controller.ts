@@ -14,7 +14,7 @@ const NewTenant = z.object({ name: title, template: z.enum(['empty', 'demo']) })
 const Ai = z.object({ ai: z.enum(['off', 'propose', 'log']) });
 const Accept = z.object({ rev: z.number().int() });
 const Products = z.string().transform((s) => s.split(',')).pipe(z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/)).max(200));
-const Scan = z.object({ network: z.string().max(40) });
+const Scan = z.object({ network: z.string().max(40), agent: z.uuid().optional() });
 const Ignore = z.object({ key: z.string().max(60), ignored: z.boolean() });
 const Changes = z.object({
   changes: z
@@ -133,7 +133,8 @@ export class ApiController {
   @Post('tenants/:id/scan')
   @Need('admin')
   startScan(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return this.scans.start(id, parse(Scan, body).network);
+    const { network, agent } = parse(Scan, body);
+    return this.scans.start(id, network, agent);
   }
 
   @Post('tenants/:id/scan/stop')

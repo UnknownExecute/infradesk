@@ -1,16 +1,18 @@
 import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Inject, Injectable, NotFoundException, SetMetadata, UnauthorizedException, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import { AgentsService } from './agents.service';
 import { AuthService, type Role, type User } from './auth.service';
 
-/** Wer eine Adresse aufrufen darf. 'signed-in' geht auch vor dem Einrichten des zweiten Faktors. 'view' und 'edit' gelten für den Kunden in der Adresse. */
-export type Access = 'public' | 'signed-in' | 'user' | 'view' | 'edit' | 'admin';
-type Checked = Request & { user?: User; role?: Role };
+/** Wer eine Adresse aufrufen darf. 'agent' ist ein Programm beim Kunden mit eigenem Schlüssel. 'signed-in' geht auch vor dem Einrichten des zweiten Faktors. 'view' und 'edit' gelten für den Kunden in der Adresse. */
+export type Access = 'public' | 'agent' | 'signed-in' | 'user' | 'view' | 'edit' | 'admin';
+type Checked = Request & { user?: User; role?: Role; agent?: string };
 
 const NEED = 'need';
 export const Need = (access: Access) => SetMetadata(NEED, access);
 const request = (context: ExecutionContext) => context.switchToHttp().getRequest<Checked>();
 export const Me = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).user);
+export const MyAgent = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).agent);
 export const MyRole = createParamDecorator((_: unknown, context: ExecutionContext) => request(context).role);
 
 export function sessionToken(req: Request, name: string) {
@@ -26,14 +28,20 @@ export class AccessGuard implements CanActivate {
   constructor(
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(AgentsService) private readonly agents: AgentsService,
   ) {}
 
   async canActivate(context: ExecutionContext) {
     const need = this.reflector.get<Access | undefined>(NEED, context.getHandler());
     if (!need) throw new ForbiddenException('Diese Adresse ist gesperrt.');
     const req = request(context);
+    if (need === 'agent') {
+      req.agent = await this.agents.byKey(/^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1]);
+      if (!req.agent) throw new UnauthorizedException('Dieser Schlüssel gilt nicht.');
+      return true;
+    }
     // Die laufende Abfrage eines offenen Fensters hält die Anmeldung nicht am Leben
-    const user = await this.auth.bySession(sessionToken(req, this.auth.config.cookie), !req.path.endsWith('/version'));
+    const user = await this.auth.bySession(sessionToken(req, this.auth.config.cookie), !/\/(version|alerts)$/.test(req.path));
     req.user = user;
     if (need === 'public') return true;
     if (!user) {

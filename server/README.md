@@ -75,4 +75,4 @@ ssh -N -L 5290:127.0.0.1:5290 benutzer@server
 
 ## Was auf dem Server anders ist
 
-Netzwerkscan und „Erreichbarkeit prüfen“ sind aus, weil der Server nicht im Netz des Kunden steht.
+Der Server steht nicht im Netz des Kunden. Netzwerkscan und „Erreichbarkeit prüfen“ gehen deshalb nur mit dem Programm beim Kunden, siehe [README](../README.md#programm-beim-kunden). Anbindungen, die der Server selbst erreicht, brauchen es nicht. Neue Anbindungen ruft er alle 15 Minuten ab, solange nichts anderes eingestellt ist.

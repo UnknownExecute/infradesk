@@ -39,6 +39,8 @@ export interface Preview {
   marks: Map<string, 'new' | 'changed'>;
 }
 
+export type DevicesTab = 'plan' | 'network' | 'connections';
+
 interface State {
   /** Name der Person, die gerade arbeitet */
   userName: string;
@@ -51,6 +53,7 @@ interface State {
   future: Doc[];
   tag?: string;
   view: View;
+  devicesTab: DevicesTab;
   /** Standort, dessen Raumplan offen ist */
   siteId: string;
   sitesMode: SitesMode;
@@ -105,6 +108,7 @@ const blocked = (): Partial<State> => {
 export const useStore = create<State>()((set, get) => ({
   userName: '',
   admin: false,
+  devicesTab: 'plan',
   readOnly: false,
   doc: emptyDoc(),
   past: [],

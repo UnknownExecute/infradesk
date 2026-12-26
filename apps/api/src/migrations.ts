@@ -198,4 +198,58 @@ export const migrations = [
   create policy own on connections to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
   grant select, insert, update, delete on connections to infradesk_tenant;
   `,
+  `
+  -- Programme, die in den Netzen der Kunden laufen und sich von selbst melden
+  create table agents (
+    id uuid primary key default gen_random_uuid(),
+    tenant_id uuid not null references tenants,
+    name text not null,
+    hash text not null unique,
+    computer text,
+    version text,
+    networks jsonb not null default '[]',
+    seen_at timestamptz,
+    created_at timestamptz not null default now()
+  );
+  create index agents_by_tenant on agents (tenant_id);
+
+  -- "every" sind Minuten zwischen zwei Abrufen, 0 heißt nur auf Knopfdruck
+  alter table connections
+    add agent_id uuid references agents,
+    add every int not null default 0,
+    add tried_at timestamptz,
+    add failures int not null default 0;
+
+  create table service_checks (
+    tenant_id uuid not null references tenants,
+    service_id text not null,
+    open boolean not null,
+    -- Hat schon einmal geantwortet
+    known boolean not null,
+    failures int not null,
+    checked_at timestamptz not null default now(),
+    primary key (tenant_id, service_id)
+  );
+
+  create table alerts (
+    tenant_id uuid not null references tenants,
+    key text not null,
+    level text not null check (level in ('bad', 'warn', 'info')),
+    title text not null,
+    text text not null,
+    target jsonb,
+    since timestamptz not null default now(),
+    resolved_at timestamptz,
+    muted_by text,
+    primary key (tenant_id, key)
+  );
+
+  alter table agents enable row level security;
+  alter table service_checks enable row level security;
+  alter table alerts enable row level security;
+  create policy own on agents to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  create policy own on service_checks to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  create policy own on alerts to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
+  grant select, insert, update, delete on agents, service_checks, alerts to infradesk_tenant;
+  `,
 ];

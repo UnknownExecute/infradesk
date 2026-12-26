@@ -27,6 +27,8 @@ export const CONNECTIONS: Record<ConnectionKind, { label: string; port: number; 
     help: 'Im Controller unter Einstellungen, Plattform-Integration, Open API eine Anwendung mit „Client Credentials“ und einer Rolle nur zum Ansehen anlegen. Hardware-Controller antworten meist auf Port 443.',
   },
 };
+/** Minuten zwischen zwei automatischen Abrufen, 0 heißt nur auf Knopfdruck */
+export const EVERY = [0, 5, 15, 60, 360, 1440];
 export const CONNECTION_KINDS = Object.keys(CONNECTIONS) as ConnectionKind[];
 
 export interface FoundService {
@@ -37,6 +39,8 @@ export interface FoundService {
   ip?: string;
   port?: number;
   running: boolean;
+  /** Lief beim vorigen Abruf noch. Was schon immer aus ist, ist vermutlich mit Absicht aus. */
+  stopped?: boolean;
 }
 export interface FoundMachine {
   /** Eindeutig innerhalb einer Anbindung */
@@ -67,6 +71,15 @@ export interface Found {
   tunnels: FoundTunnel[];
   /** Was sich nicht lesen ließ */
   notes: string[];
+}
+
+/** Merkt sich, welche VMs und Container seit einem früheren Abruf stehen geblieben sind. */
+export function markStopped(found: Found, before: Found | null) {
+  const old = new Map(before?.machines.flatMap((m) => m.services.map((s) => [`${s.kind} ${s.name}`, s])));
+  for (const s of found.machines.flatMap((m) => m.services)) {
+    const was = old.get(`${s.kind} ${s.name}`);
+    if (!s.running && (was?.running || was?.stopped)) s.stopped = true;
+  }
 }
 
 const same = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();

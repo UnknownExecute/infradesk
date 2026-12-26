@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { createApp } from './app';
 import { Config } from './config';
 import { HOST, isFree, openData, port, root } from './settings';
+import { WatchService } from './watch.service';
 
 if (!(await isFree(HOST, port))) {
   console.error(`Port ${port} ist belegt. Läuft InfraDesk schon? Dann öffne http://localhost:${port}`);
@@ -17,6 +18,7 @@ if (HOST !== '127.0.0.1' && !config.server) {
 const { db, vault, where } = await openData();
 const app = await createApp(db, resolve(root, 'apps/web/dist'), undefined, config, vault);
 await app.listen(port, HOST);
+app.get(WatchService).start();
 console.log(`InfraDesk läuft: ${config.url?.origin ?? `http://localhost:${port}`}`);
 console.log(`Datenbank: ${where}`);
 // Setzt nur "InfraDesk starten.cmd"

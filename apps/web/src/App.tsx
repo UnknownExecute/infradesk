@@ -8,6 +8,7 @@ import { SitesView } from './sites/SitesView';
 import { locked, parseDoc, sayLocked, startEmpty, useStore, type Layer, type View } from './model/store';
 import { AccountDialog, EnableLoginDialog, logout, UsersDialog } from './panels/access';
 import { SyncStatus, TenantMenu } from './panels/tenants';
+import { AlertsButton } from './panels/alerts';
 import { AiDialog, PreviewBar, ProposalsButton } from './panels/ai';
 import { ConnectDialog, SearchDialog, TaskDialog } from './panels/dialogs';
 import { Inspector } from './panels/Inspector';
@@ -291,6 +292,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
         </nav>
         <SyncStatus />
         <ProposalsButton />
+        <AlertsButton />
         <button type="button" onClick={() => set({ searchOpen: true })} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-sunk px-3 text-sm text-soft hover:text-ink" aria-label="Suchen">
           <Search size={16} />
           <span className="max-[1699px]:hidden">Suchen</span>

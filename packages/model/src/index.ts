@@ -14,3 +14,4 @@ export * from './security';
 export * from './scan';
 export * from './sites';
 export * from './connections';
+export * from './alerts';

@@ -66,11 +66,11 @@ Unter „Wartung“ gibt es wiederkehrende Sicherheitsaufgaben mit Checklisten, 
 
 ## Netzwerkscan
 
-Unter „Geräte“, „Im Netz gefunden“. Sucht in privaten Netzen bis 1024 Adressen über Ping, bekannte Ports und MAC-Adressen und vergleicht die Funde mit dem Plan. Der Plan ändert sich nur, wenn du einen Fund übernimmst.
+Unter „Geräte“, „Im Netz gefunden“. Auf einem Server läuft der Scan über das [Programm beim Kunden](#programm-beim-kunden). Er sucht in privaten Netzen bis 1024 Adressen über Ping, bekannte Ports und MAC-Adressen und vergleicht die Funde mit dem Plan. Der Plan ändert sich nur, wenn du einen Fund übernimmst.
 
 ## Anbindungen
 
-Unter „Geräte“, „Anbindungen“ holt InfraDesk auf Knopfdruck, was Geräte über sich selbst sagen, und vergleicht es mit dem Plan. Je Kunde richtet ein Administrator nur ein, was es dort gibt.
+Unter „Geräte“, „Anbindungen“ holt InfraDesk, was Geräte über sich selbst sagen, und vergleicht es mit dem Plan. Je Kunde richtet ein Administrator nur ein, was es dort gibt.
 
 | | Was kommt | Zugang |
 | --- | --- | --- |
@@ -80,12 +80,37 @@ Unter „Geräte“, „Anbindungen“ holt InfraDesk auf Knopfdruck, was Gerät
 | Omada Controller | Switches, Access Points und Router mit Firmware | Open API mit „Client Credentials“, Rolle nur zum Ansehen |
 | Docker | Container mit Version und Port | keiner: Befehl auf dem Server ausführen, Ausgabe einfügen |
 
+- Je Anbindung stellst du ein, wie oft InfraDesk selbst abruft, von alle 5 Minuten bis einmal am Tag oder nur auf Knopfdruck.
 - InfraDesk ruft nur Adressen zum Lesen auf und ändert nichts an den Geräten. Der Plan ändert sich erst mit „Übernehmen“, gelöscht wird dabei nie etwas.
 - Betriebssystem und IP-Adresse einer VM kennt Proxmox nur, wenn in ihr der QEMU Guest Agent läuft.
 - Die Zugänge liegen verschlüsselt in der Datenbank und werden nie wieder angezeigt. Der Schlüssel dafür liegt in `data/db.key`, auf einem Server in `INFRADESK_SECRET`.
 - Selbst ausgestellte Zertifikate bestätigst du einmal anhand des Fingerabdrucks. Meldet sich später ein anderes, schickt InfraDesk nichts dorthin.
-- Der Computer oder Server mit InfraDesk muss die Geräte erreichen, zum Beispiel über VPN.
+- Der Computer oder Server mit InfraDesk muss die Geräte erreichen, zum Beispiel über VPN, oder ein Programm beim Kunden übernimmt das.
 - Verwaltet ein Omada Controller mehrere Standorte, wählst du die dieses Kunden aus. Die anderen werden nicht abgerufen.
+
+## Programm beim Kunden
+
+Steht InfraDesk auf einem Server, erreicht es die Netze der Kunden nicht. Dafür gibt es ein kleines Programm, das auf einem Rechner beim Kunden läuft, der immer an ist. Ein Administrator legt es unter „Geräte“, „Anbindungen“ an und bekommt den fertigen Befehl für Docker, Linux oder Windows.
+
+- Es fragt von sich aus bei InfraDesk nach Arbeit. Beim Kunden muss kein Port offen sein, nur HTTPS nach außen.
+- Es kann nur, was in `apps/api/src/jobs.ts` steht: private Netze absuchen, Ports prüfen und die Geräte der Anbindungen auslesen. Es ändert nichts und speichert nichts.
+- Sein Schlüssel gilt nur für diesen Kunden und nur für diese Aufgaben. „Neuer Schlüssel“ sperrt den alten sofort.
+- Die Zugänge zu den Geräten bleiben verschlüsselt auf dem Server. Das Programm bekommt sie nur für den einzelnen Abruf, über HTTPS.
+- Mit Docker holt es bei jedem Start die Version, die zum Server passt: `docker restart infradesk-programm`. Sonst die Datei neu herunterladen.
+
+## Warnungen
+
+Die Glocke oben rechts zeigt je Kunde, was gerade nicht stimmt, die Kundenliste zählt mit.
+
+| Was | Woher |
+| --- | --- |
+| Tunnel getrennt, Gerät nicht verbunden, VM oder Container stehen geblieben | Anbindungen |
+| Anbindung oder Programm beim Kunden antwortet nicht | InfraDesk selbst, Anbindungen ab dem zweiten Fehlschlag |
+| Dienst antwortet nicht | Programm beim Kunden prüft alle 5 Minuten Dienste mit IP-Adresse und Port. Gemeldet wird nur, was schon einmal geantwortet hat. |
+| Keine Sicherheitsupdates mehr, oder nur noch 30 Tage | Dienste im Plan |
+| Wartung überfällig oder in den nächsten 7 Tagen fällig | Wartung |
+
+„Stumm“ blendet eine Warnung aus, bis sie behoben ist und neu auftritt. Warnungen stehen nur in InfraDesk, es verschickt keine Nachrichten.
 
 ## Entwickeln
 
@@ -101,7 +126,7 @@ Mit `TEST_DATABASE_URL` laufen die Tests des Dienstes gegen einen PostgreSQL-Ser
 ## Aufbau
 
 - `packages/model`: Datenmodell, Gerätebibliothek, Kabelverfolgung, Prüfregeln und Bauanweisungen der KI (`operations.ts`). Oberfläche und Dienst nutzen denselben Code.
-- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
+- `apps/api`: Dienst mit NestJS. `db.ts` trennt die Kunden per Row Level Security, `auth.guard.ts` prüft jede Anfrage (`@Need` nennt je Adresse das nötige Recht, ohne ist sie gesperrt), `plans.service.ts` speichert, protokolliert und verwaltet Vorschläge, `scan.service.ts` sucht im Netz, `connections.service.ts` verwaltet Anbindungen, `readers.ts` liest die Geräte aus, `watch.service.ts` ruft regelmäßig ab und führt die Warnungen (Regeln in `packages/model/src/alerts.ts`), `agents.service.ts` vergibt Arbeit an die Programme beim Kunden, `agent.ts` ist dieses Programm, `jobs.ts` enthält, was dort und hier im Netz läuft, `support.service.ts` fragt nach Sicherheitsupdates, `mcp.ts` enthält die Werkzeuge der KI, `mcp-stdio.mjs` verbindet Claude Desktop.
 - `apps/web`: Oberfläche mit React. `model/store.ts` hält den Plan, `model/sync.ts` gleicht ihn mit dem Dienst ab.
 
 Gespeichert wird Objekt für Objekt. Jede Änderung nennt die Version, auf der sie beruht. Hat jemand das Objekt inzwischen geändert, lehnt der Dienst sie ab, statt etwas zu überschreiben.

@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Container, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import {
-  CATEGORY_LABEL, CONNECTIONS, CONNECTION_KINDS, DOCKER_COMMAND, STATUS_LABEL, addFoundTunnel, applyDocker, applyMachine, applyTunnel, deviceOf, deviceLabel, goneServices, parseDocker,
+  CATEGORY_LABEL, CONNECTIONS, CONNECTION_KINDS, DOCKER_COMMAND, EVERY, STATUS_LABEL, addFoundTunnel, applyDocker, applyMachine, applyTunnel, deviceOf, deviceLabel, goneServices, parseDocker,
   siteList, siteOfDevice, tunnelDiffers, tunnelName, tunnelOf, typeOf, type ConnectionKind, type Device, type Found, type FoundMachine, type FoundTunnel,
 } from '@infradesk/model';
 import { api } from '../api';
 import { locked, showDevice, useStore } from '../model/store';
 import { useSync } from '../model/sync';
 import { Button, Dialog, Field } from '../ui/kit';
+import { AgentSelect, AgentsSection, useAgents, useIsServer } from './agents';
 import { AdoptDialog, type Finding } from './network';
 import { isHost } from './services';
 
@@ -22,7 +23,16 @@ interface Connection {
   found: Found | null;
   fetchedAt: string | null;
   error: string | null;
+  agentId: string | null;
+  every: number;
 }
+
+const EVERY_LABEL: Record<number, string> = { 0: 'Nur auf Knopfdruck', 5: 'Alle 5 Minuten', 15: 'Alle 15 Minuten', 60: 'Jede Stunde', 360: 'Alle 6 Stunden', 1440: 'Einmal am Tag' };
+const everyOptions = EVERY.map((m) => (
+  <option key={m} value={m}>
+    {EVERY_LABEL[m]}
+  </option>
+));
 
 const when = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short' });
 const say = (text: string) => !locked() && useStore.getState().say(text);
@@ -42,16 +52,22 @@ function AddDialog({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   const [address, setAddress] = useState('');
   const [user, setUser] = useState('');
   const [secret, setSecret] = useState('');
+  const agents = useAgents();
+  const server = useIsServer();
+  const [agent, setAgent] = useState(() => agents.find((a) => a.online)?.id ?? '');
+  // Auf dem eigenen Computer nur auf Wunsch, er ist nicht immer an und nicht immer im Netz des Kunden
+  const [every, setEvery] = useState(server ? 15 : 0);
   const about = CONNECTIONS[kind];
+  const via = agent || undefined;
   const create = useMutation({
-    mutationFn: (fingerprint?: string) => api<Connection>('POST', `/tenants/${tenantId}/connections`, { kind, address, user: about.user ? user : '', secret, fingerprint }),
+    mutationFn: (fingerprint?: string) => api<Connection>('POST', `/tenants/${tenantId}/connections`, { kind, address, user: about.user ? user : '', secret, fingerprint, agent: via, every }),
     onSuccess: () => {
       onDone();
       onClose();
     },
   });
   const check = useMutation({
-    mutationFn: () => api<{ trusted: boolean; fingerprint: string }>('POST', `/tenants/${tenantId}/connections/check`, { kind, address }),
+    mutationFn: () => api<{ trusted: boolean; fingerprint: string }>('POST', `/tenants/${tenantId}/connections/check`, { kind, address, agent: via }),
     onSuccess: (r) => r.trusted && create.mutate(undefined),
   });
   const pending = check.isPending || create.isPending;
@@ -81,6 +97,18 @@ function AddDialog({ onClose, onDone }: { onClose: () => void; onDone: () => voi
           </select>
         </Field>
         <p className="text-sm text-soft">{about.help}</p>
+        {agents.length > 0 && (
+          <AgentSelect
+            label="Wer ruft ab?"
+            agents={agents}
+            value={agent}
+            own="InfraDesk selbst"
+            onChange={(id) => {
+              setAgent(id);
+              check.reset();
+            }}
+          />
+        )}
         <Field label="Adresse">
           <input
             required
@@ -101,6 +129,11 @@ function AddDialog({ onClose, onDone }: { onClose: () => void; onDone: () => voi
         )}
         <Field label={about.secret}>
           <input required type="password" autoComplete="new-password" maxLength={500} className="field" value={secret} onChange={(e) => setSecret(e.target.value)} />
+        </Field>
+        <Field label="Automatisch abrufen">
+          <select className="field" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+            {everyOptions}
+          </select>
         </Field>
         {unknown && (
           <div className="rounded-lg bg-warn/10 p-3 text-sm" role="status">
@@ -301,6 +334,8 @@ function ConnectionCard({ connection: c, onAdopt, reload }: { connection: Connec
   const fetch = useMutation({ mutationFn: () => api('POST', `${base}/fetch`), onSettled: reload });
   const choose = useMutation({ mutationFn: (sites: string[]) => api('PUT', `${base}/sites`, { sites }), onSettled: reload });
   const remove = useMutation({ mutationFn: () => api('DELETE', base), onSettled: reload });
+  const setEvery = useMutation({ mutationFn: (every: number) => api('PUT', base, { every }), onSettled: reload });
+  const agent = useAgents().find((a) => a.id === c.agentId);
   const [sure, setSure] = useState(false);
   const machines = c.found?.machines ?? [];
   const rows = useMemo(() => {
@@ -311,7 +346,7 @@ function ConnectionCard({ connection: c, onAdopt, reload }: { connection: Connec
       return { machine, device, lines: device ? applyMachine(copy, device.id, machine, machines) : [] };
     });
   }, [doc, c.found]);
-  const error = fetch.error ?? choose.error ?? remove.error;
+  const error = fetch.error ?? choose.error ?? setEvery.error ?? remove.error;
   const label = CONNECTIONS[c.kind].label;
   const pending = fetch.isPending || choose.isPending;
   return (
@@ -322,11 +357,14 @@ function ConnectionCard({ connection: c, onAdopt, reload }: { connection: Connec
             {label}, {c.host}
           </h2>
           <p className="text-sm text-soft">
-            {[c.fetchedAt ? `Stand ${when.format(new Date(c.fetchedAt))}` : 'Noch nichts abgerufen', c.sites?.join(', ')].filter(Boolean).join(', ')}
+            {[c.fetchedAt ? `Stand ${when.format(new Date(c.fetchedAt))}` : 'Noch nichts abgerufen', c.sites?.join(', '), agent && `über ${agent.name}`, !admin && c.every > 0 && EVERY_LABEL[c.every]?.toLowerCase()].filter(Boolean).join(', ')}
           </p>
         </div>
         {admin && (
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
+            <select aria-label={`${label} ${c.host} automatisch abrufen`} className="min-h-9 rounded-lg border border-line bg-panel px-2 text-sm" value={setEvery.isPending ? setEvery.variables : c.every} onChange={(e) => setEvery.mutate(Number(e.target.value))}>
+              {everyOptions}
+            </select>
             <Button icon={<RefreshCw size={16} />} disabled={pending} onClick={() => fetch.mutate()}>
               {pending ? 'Wird abgerufen' : 'Abrufen'}
             </Button>
@@ -374,13 +412,17 @@ export function ConnectionsTab() {
   const readOnly = useStore((s) => s.readOnly);
   const client = useQueryClient();
   const key = ['connections', tenantId];
-  const { data } = useQuery({ queryKey: key, queryFn: () => api<{ ready: boolean; connections: Connection[] }>('GET', `/tenants/${tenantId}/connections`) });
+  const { data } = useQuery({ queryKey: key, refetchInterval: 30_000, queryFn: () => api<{ ready: boolean; connections: Connection[] }>('GET', `/tenants/${tenantId}/connections`) });
   const [dialog, setDialog] = useState<'add' | 'docker'>();
   const [adopt, setAdopt] = useState<Finding>();
-  const reload = () => void client.invalidateQueries({ queryKey: key });
+  const reload = () => {
+    void client.invalidateQueries({ queryKey: key });
+    void client.invalidateQueries({ queryKey: ['alerts', tenantId] });
+  };
   if (!data) return null;
   return (
     <>
+      <AgentsSection />
       <div className="mb-5 flex flex-wrap items-center gap-2">
         {admin && data.ready && (
           <Button variant="solid" icon={<Plus size={16} />} onClick={() => setDialog('add')}>

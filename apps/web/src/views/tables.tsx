@@ -142,12 +142,12 @@ export function CablesView() {
 }
 
 export function DevicesView() {
-  const [tab, setTab] = useState<'plan' | 'network' | 'connections'>('plan');
+  const tab = useStore((s) => s.devicesTab);
   const tabs = (
     <Segmented
       label="Bereich der Geräte"
       value={tab}
-      onChange={setTab}
+      onChange={(devicesTab) => useStore.setState({ devicesTab })}
       options={[
         { id: 'plan', label: 'Im Plan' },
         { id: 'network', label: 'Im Netz gefunden' },
