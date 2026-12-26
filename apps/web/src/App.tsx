@@ -300,7 +300,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
               className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium ${view === n.id ? 'bg-ink text-panel' : 'hover:bg-sunk'}`}
             >
               <n.icon size={17} />
-              <span className="max-[1499px]:sr-only">{n.label}</span>
+              <span className="max-[1549px]:sr-only">{n.label}</span>
               {n.id === 'maintenance' && overdue > 0 && (
                 <span className="grid size-5 place-items-center rounded-full bg-[#c21d2e] text-[13px] font-semibold text-white" title={`${overdue} überfällig`}>
                   {overdue}
@@ -317,7 +317,7 @@ export function App({ theme: { dark, toggle } }: { theme: Theme }) {
           <span className="max-[1699px]:hidden">Suchen</span>
           <kbd className="font-sans text-[13px] max-[1699px]:hidden">Strg K</kbd>
         </button>
-        <IconButton label="Rückgängig (Strg Z)" disabled={!canUndo} onClick={undo}>
+        <IconButton label="Rückgängig (Strg Z)" disabled={!canUndo} onClick={undo} className="max-[599px]:hidden">
           <Undo2 size={18} />
         </IconButton>
         <IconButton label="Wiederholen (Strg Y)" disabled={!canRedo} onClick={redo} className="max-[599px]:hidden">

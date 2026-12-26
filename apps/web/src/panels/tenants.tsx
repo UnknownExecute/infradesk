@@ -148,7 +148,7 @@ export function TenantMenu() {
   return (
     <div ref={box} className="relative mr-2 shrink-0">
       <button type="button" aria-expanded={open} aria-label={`Kunde: ${company}`} onClick={() => setOpen(!open)} className="flex items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-sunk">
-        <span className="max-w-44 leading-tight max-[899px]:max-w-24">
+        <span className="max-w-44 leading-tight max-[899px]:max-w-24 max-[599px]:max-w-16">
           <span className="block truncate text-[15px] font-bold">{company}</span>
           <span className="block truncate text-[13px] text-soft">{floor}</span>
         </span>

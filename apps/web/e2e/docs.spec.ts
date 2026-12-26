@@ -46,7 +46,9 @@ test('Foto und Dokument zum Schrank ablegen, beschriften, löschen und zurückho
   const box = page.getByRole('dialog', { name: 'Foto' });
   // Verkleinert auf 2000 Pixel
   await expect.poll(() => box.getByRole('img').evaluate((i: HTMLImageElement) => `${i.naturalWidth}x${i.naturalHeight}`)).toBe('2000x1000');
+  const named = saved(page);
   await box.getByLabel('Was ist zu sehen?').fill('Vorderseite nach dem Umbau');
+  await named;
   await box.getByRole('button', { name: 'Schließen' }).click();
 
   await area(page, 'Doku');

@@ -195,7 +195,9 @@ describe('Zweiter Faktor', () => {
     expect((await browser.call('POST', '/auth/second/finish', { code: '000' })).status).toBe(422);
     // Solange er nicht bestätigt ist, geht die Anmeldung wie bisher
     expect((await new Browser().login('faktor')).body).toEqual({});
-    const { codes } = (await browser.call('POST', '/auth/second/finish', { code: codeAt(secret, stepNow()) })).body;
+    // Springt die Uhr mittendrin weiter, bleibt es bei diesem Zeitschritt
+    const step = stepNow();
+    const { codes } = (await browser.call('POST', '/auth/second/finish', { code: codeAt(secret, step) })).body;
     expect(codes).toHaveLength(8);
 
     const b = new Browser();
@@ -203,8 +205,8 @@ describe('Zweiter Faktor', () => {
     expect((await login()).body).toEqual({ code: true });
     expect(b.cookie).toBe('');
     // Der beim Einrichten benutzte Code gilt nicht noch einmal
-    expect((await login(codeAt(secret, stepNow()))).status).toBe(401);
-    expect((await login(codeAt(secret, stepNow() + 1))).status).toBe(200);
+    expect((await login(codeAt(secret, step))).status).toBe(401);
+    expect((await login(codeAt(secret, step + 1))).status).toBe(200);
     expect((await login(codes[0].toUpperCase())).status).toBe(200);
     expect((await login(codes[0])).status).toBe(401);
 
