@@ -13,11 +13,36 @@ export interface User {
   admin: boolean;
   /** Hat den zweiten Faktor eingerichtet */
   second: boolean;
+  /** Fehlt bei Benutzern, die sich nur über SSO anmelden */
+  hasPassword: boolean;
+  /** Anbieter, über den diese Sitzung angemeldet ist */
+  via?: string | null;
+  /** Der Anbieter hat den zweiten Faktor geprüft */
+  strong?: boolean;
+}
+/** Wer sich beim Anbieter ausgewiesen hat */
+export interface Identity {
+  provider: { id: string; name: string; mfa: boolean };
+  subject: string;
+  label: string;
+}
+/** Warum eine Anmeldung über SSO nicht geklappt hat. Den Text dazu hat die Oberfläche. */
+export type SsoReason = 'abgebrochen' | 'abgelaufen' | 'andere' | 'fehler' | 'gesperrt' | 'link' | 'unbekannt' | 'vergeben';
+export class SsoError extends Error {
+  constructor(
+    readonly reason: SsoReason,
+    /** Für das Zugriffsprotokoll */
+    readonly detail?: string,
+  ) {
+    super(detail ?? reason);
+  }
 }
 export interface Account extends User {
   disabled: boolean;
-  /** Hat schon ein Passwort gewählt */
+  /** Hat schon ein Passwort gewählt oder ein SSO-Konto verbunden */
   ready: boolean;
+  /** Namen der verbundenen SSO-Anbieter */
+  sso: string[];
   roles: Record<string, Role>;
 }
 export interface AccountInput {
@@ -28,10 +53,13 @@ export interface AccountInput {
   roles: Record<string, Role>;
 }
 
-const USER = 'u.id, u.name, u.login, u.admin, u.totp is not null as second';
+const USER = 'u.id, u.name, u.login, u.admin, u.totp is not null as second, u.password is not null as "hasPassword"';
 const LOG_ENTRIES = 200;
 const FREE_TRIES = 5;
 const MAX_WAIT = 15 * 60_000;
+/** Über SSO kürzer, damit ein beim Anbieter gesperrtes Konto noch am selben Tag draußen ist */
+const ALIVE = "s.used_at > now() - interval '12 hours' and s.created_at > now() - case when s.provider_id is null then interval '14 days' else interval '12 hours' end";
+const WAITING = "s.pending and s.created_at > now() - interval '10 minutes'";
 
 /** Bremst das Durchprobieren von Passwörtern. Nach einem Neustart beginnt die Zählung neu. */
 class Brake {
@@ -75,7 +103,7 @@ export class AuthService {
 
   /** Auf einem echten Server kommt niemand ohne zweiten Faktor an Daten. */
   complete(user: User) {
-    return user.second || !this.config.secondRequired;
+    return user.second || !!user.strong || !this.config.secondRequired;
   }
 
   /** Ohne Anmeldung arbeitet jeder an diesem Computer als erster Benutzer. */
@@ -90,8 +118,9 @@ export class AuthService {
     const hash = hashToken(token);
     return this.db.system(async (q) => {
       const [row] = await q<User & { stale: boolean }>(
-        `select ${USER}, s.used_at < now() - interval '1 minute' as stale from sessions s join users u on u.id = s.user_id
-         where s.hash = $1 and not u.disabled and s.used_at > now() - interval '12 hours' and s.created_at > now() - interval '14 days'`,
+        `select ${USER}, s.provider_id as via, coalesce(p.mfa, false) as strong, s.used_at < now() - interval '1 minute' as stale
+         from sessions s join users u on u.id = s.user_id left join sso_providers p on p.id = s.provider_id
+         where s.hash = $1 and not u.disabled and not s.pending and ${ALIVE}`,
         [hash],
       );
       if (!row) return undefined;
@@ -105,7 +134,8 @@ export class AuthService {
     if (!(await this.active())) return this.local();
     if (!token) return undefined;
     const [user] = await this.db.system((q) =>
-      q<User>(`update ai_keys k set used_at = now() from users u where u.id = k.user_id and k.hash = $1 and not u.disabled returning ${USER}`, [hashToken(token)]),
+      q<User>(`update ai_keys k set used_at = now() from users u where u.id = k.user_id and k.hash = $1 and not u.disabled
+         returning ${USER}, exists (select from sso_identities i join sso_providers p on p.id = i.provider_id where i.user_id = u.id and p.mfa) as strong`, [hashToken(token)]),
     );
     return user && this.complete(user) ? user : undefined;
   }
@@ -158,19 +188,95 @@ export class AuthService {
     }
     if (user!.second) {
       if (!code) return undefined;
-      const codes = `code ${user!.id}`;
-      this.brake.take(codes);
-      if (!(await this.checkCode(user!, code))) {
-        await this.db.system((q) => this.note(q, user!.name, 'Falscher Code beim Anmelden'));
-        throw new UnauthorizedException('Der Code stimmt nicht.');
-      }
-      this.brake.clear(codes);
+      await this.confirmCode(user!, code);
     }
     this.brake.clear(key);
     return this.db.system(async (q) => {
-      await q("delete from sessions where used_at < now() - interval '12 hours' or created_at < now() - interval '14 days'");
       await this.note(q, user!.name, 'Angemeldet');
       return this.open(q, user!.id);
+    });
+  }
+
+  /* ---------- Anmelden über SSO ---------- */
+
+  /** Meldet an, wer sein Konto schon verbunden hat. `only` lässt nur diesen Benutzer zu. */
+  async ssoLogin(identity: Identity, only?: string) {
+    const { provider, subject, label } = identity;
+    return this.db.system(async (q) => {
+      const [user] = await q<User & { disabled: boolean }>(
+        `select ${USER}, u.disabled from sso_identities i join users u on u.id = i.user_id where i.provider_id = $1 and i.subject = $2`,
+        [provider.id, subject],
+      );
+      // Bewusst kein Abgleich über die E-Mail-Adresse: Sie lässt sich bei manchen Anbietern frei wählen
+      if (!user) throw new SsoError('unbekannt', `${label} ist mit keinem Benutzer verbunden`);
+      if (user.disabled) throw new SsoError('gesperrt', `${user.name} ist gesperrt`);
+      if (only && only !== user.id) throw new SsoError('andere');
+      await q('update sso_identities set label = $3 where provider_id = $1 and subject = $2', [provider.id, subject, label]);
+      const pending = user.second && !provider.mfa;
+      if (!pending) await this.note(q, user.name, `Angemeldet über ${provider.name}`);
+      return this.open(q, user.id, provider.id, pending);
+    });
+  }
+
+  /** Nimmt eine Einladung mit einem SSO-Konto statt mit einem Passwort an. */
+  async ssoAccept(identity: Identity, token: string) {
+    return this.db.system(async (q) => {
+      const [used] = await q<{ id: string }>('delete from invites where hash = $1 and expires_at > now() returning user_id as id', [hashToken(token)]);
+      const user = used && (await this.find(q, used.id));
+      if (!user || user.disabled || !this.mayAcceptBySso(user)) throw new SsoError('link');
+      await q('delete from sessions where user_id = $1', [user.id]);
+      await this.connect(q, user, identity);
+      return this.open(q, user.id, identity.provider.id);
+    });
+  }
+
+  /** Hat jemand schon ein Passwort oder einen zweiten Faktor, reicht der Link allein nicht, um ein SSO-Konto zu verbinden. */
+  mayAcceptBySso(user: User) {
+    return !user.hasPassword && !user.second;
+  }
+
+  async ssoConnect(identity: Identity, userId: string) {
+    return this.db.system(async (q) => {
+      const user = await this.find(q, userId);
+      if (user.disabled) throw new SsoError('gesperrt');
+      await this.connect(q, user, identity);
+    });
+  }
+
+  private async connect(q: Query, user: User, { provider, subject, label }: Identity) {
+    await q('delete from sso_identities where provider_id = $1 and user_id = $2', [provider.id, user.id]);
+    const linked = await q('insert into sso_identities (provider_id, subject, user_id, label) values ($1, $2, $3, $4) on conflict (provider_id, subject) do nothing returning 1', [provider.id, subject, user.id, label]);
+    if (!linked.length) throw new SsoError('vergeben', `${label} gehört schon zu einem anderen Benutzer`);
+    await this.note(q, user.name, `Mit ${provider.name} verbunden: ${label}`);
+  }
+
+  /** Geht nur mit Passwort, sonst käme der Benutzer nicht mehr hinein. */
+  async ssoDisconnect(user: User, providerId: string, password: string) {
+    await this.confirmPassword(user, password);
+    return this.db.system(async (q) => {
+      const [gone] = await q<{ name: string }>('delete from sso_identities i using sso_providers p where p.id = i.provider_id and p.id = $1 and i.user_id = $2 returning p.name', [providerId, user.id]);
+      if (!gone) throw new NotFoundException('Damit ist dein Konto nicht verbunden.');
+      await q('delete from sessions where provider_id = $1 and user_id = $2', [providerId, user.id]);
+      await this.note(q, user.name, `Verbindung mit ${gone.name} getrennt`);
+      return {};
+    });
+  }
+
+  /** Beim Anbieter angemeldet, nur der Code aus der App fehlt noch */
+  async waiting(token: string | undefined) {
+    if (!token) return undefined;
+    const [user] = await this.db.system((q) => q<User>(`select ${USER}, s.provider_id as via from sessions s join users u on u.id = s.user_id where s.hash = $1 and not u.disabled and ${WAITING}`, [hashToken(token)]));
+    return user;
+  }
+
+  async finishWaiting(token: string | undefined, code: string) {
+    const user = await this.waiting(token);
+    if (!user) throw new UnauthorizedException('Das hat zu lange gedauert. Bitte melde dich noch einmal an.');
+    await this.confirmCode(user, code);
+    return this.db.system(async (q) => {
+      await q('delete from sessions where hash = $1', [hashToken(token!)]);
+      await this.note(q, user.name, 'Angemeldet über SSO und mit Code');
+      return this.open(q, user.id, user.via);
     });
   }
 
@@ -235,7 +341,7 @@ export class AuthService {
       for (const c of codes) await q('insert into recovery_codes (user_id, hash) values ($1, $2)', [user.id, hashToken(plainRecoveryCode(c))]);
       await q('delete from sessions where user_id = $1', [user.id]);
       await this.note(q, user.name, 'Zweiten Faktor eingerichtet');
-      return { codes, session: await this.open(q, user.id) };
+      return { codes, session: await this.open(q, user.id, user.via) };
     });
   }
 
@@ -255,6 +361,16 @@ export class AuthService {
       await this.note(q, by, `Zweiten Faktor von ${user.name} entfernt`);
       return {};
     });
+  }
+
+  private async confirmCode(user: User, code: string) {
+    const key = `code ${user.id}`;
+    this.brake.take(key);
+    if (!(await this.checkCode(user, code))) {
+      await this.db.system((q) => this.note(q, user.name, 'Falscher Code beim Anmelden'));
+      throw new UnauthorizedException('Der Code stimmt nicht.');
+    }
+    this.brake.clear(key);
   }
 
   /** Jeder Code gilt nur einmal, auch wenn ihn jemand mitgelesen hat. */
@@ -280,7 +396,9 @@ export class AuthService {
   accounts(): Promise<Account[]> {
     return this.db.system((q) =>
       q<Account>(
-        `select ${USER}, u.disabled, u.password is not null as ready,
+        `select ${USER}, u.disabled,
+           u.password is not null or exists (select from sso_identities i where i.user_id = u.id) as ready,
+           coalesce((select jsonb_agg(p.name order by p.name) from sso_identities i join sso_providers p on p.id = i.provider_id where i.user_id = u.id), '[]') as sso,
            coalesce((select jsonb_object_agg(m.tenant_id, m.role) from members m where m.user_id = u.id), '{}') as roles
          from users u order by u.disabled, lower(u.name)`,
       ),
@@ -307,7 +425,7 @@ export class AuthService {
       await this.mustBeFree(q, input.login, id);
       await q('update users set name = $2, login = $3, admin = $4, disabled = $5 where id = $1', [id, input.name, input.login, input.admin, input.disabled]);
       if (!(await q('select 1 from users where admin and not disabled and password is not null limit 1')).length)
-        throw new UnprocessableEntityException('Es muss mindestens einen Administrator geben, der sich anmelden kann.');
+        throw new UnprocessableEntityException('Es muss mindestens einen Administrator geben, der sich mit Passwort anmelden kann.');
       await this.setRoles(q, id, input.roles);
       if (input.disabled) for (const table of ['sessions', 'invites', 'ai_keys']) await q(`delete from ${table} where user_id = $1`, [id]);
       await this.note(q, by.name, `Benutzer ${input.name} geändert: ${await this.describe(q, input)}`);
@@ -329,7 +447,7 @@ export class AuthService {
   log() {
     return this.db.system((q) => q<{ id: string; at: string; actor: string; text: string }>(`select id, at, actor, text from access_log order by id desc limit ${LOG_ENTRIES}`));
   }
-  record(user: User, text: string) {
+  record(user: Pick<User, 'name'>, text: string) {
     return this.db.system((q) => this.note(q, user.name, text));
   }
 
@@ -360,7 +478,7 @@ export class AuthService {
 
   /* ---------- Hilfen ---------- */
 
-  private async confirmPassword(user: User, password = '') {
+  async confirmPassword(user: User, password = '') {
     const key = `password ${user.id}`;
     this.brake.take(key);
     const [row] = await this.db.system((q) => q<{ password: string | null }>('select password from users where id = $1', [user.id]));
@@ -374,7 +492,7 @@ export class AuthService {
       throw new UnprocessableEntityException('Dieses Passwort ist zu leicht zu erraten.');
   }
 
-  private async mustBeActive() {
+  async mustBeActive() {
     if (!(await this.active())) throw new ConflictException('Bitte zuerst die Anmeldung einrichten.');
   }
 
@@ -409,9 +527,10 @@ export class AuthService {
     return this.open(q, user.id);
   }
 
-  private async open(q: Query, userId: string) {
+  private async open(q: Query, userId: string, via: string | null = null, pending = false) {
+    await q(`delete from sessions s where not (${ALIVE}) or (s.pending and not (${WAITING}))`);
     const token = newToken();
-    await q('insert into sessions (hash, user_id) values ($1, $2)', [hashToken(token), userId]);
+    await q('insert into sessions (hash, user_id, provider_id, pending) values ($1, $2, $3, $4)', [hashToken(token), userId, via, pending]);
     return token;
   }
 

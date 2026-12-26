@@ -19,6 +19,8 @@ import { NETWORK, ScanService } from './scan.service';
 import { SupportService } from './support.service';
 import { ConnectionsController } from './connections.controller';
 import { ConnectionsService } from './connections.service';
+import { SsoController } from './sso.controller';
+import { SsoService } from './sso.service';
 import { Vault } from './vault';
 import { WatchController } from './watch.controller';
 import { WatchService } from './watch.service';
@@ -28,8 +30,8 @@ class AppModule {
   static with(db: Db, network: Network, config: Config, vault: Vault): DynamicModule {
     return {
       module: AppModule,
-      controllers: [ApiController, AuthController, ConnectionsController, AgentsController, WatchController],
-      providers: [AuthService, PlansService, SupportService, ScanService, ConnectionsService, AgentsService, WatchService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
+      controllers: [ApiController, AuthController, ConnectionsController, AgentsController, WatchController, SsoController],
+      providers: [AuthService, SsoService, PlansService, SupportService, ScanService, ConnectionsService, AgentsService, WatchService, { provide: Vault, useValue: vault }, { provide: NETWORK, useValue: network }, { provide: Db, useValue: db }, { provide: Config, useValue: config }, { provide: APP_GUARD, useClass: AccessGuard }],
     };
   }
 }

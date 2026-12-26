@@ -252,4 +252,30 @@ export const migrations = [
   create policy own on alerts to infradesk_tenant using (tenant_id = current_setting('app.tenant_id')::uuid);
   grant select, insert, update, delete on agents, service_checks, alerts to infradesk_tenant;
   `,
+  `
+  -- Anmeldung über einen fremden Anbieter (OpenID Connect). "secret" ist verschlüsselt wie bei den Anbindungen.
+  -- "mfa": der Anbieter prüft den zweiten Faktor, InfraDesk fragt dann nicht noch einmal
+  create table sso_providers (
+    id uuid primary key,
+    name text not null,
+    issuer text not null,
+    client_id text not null,
+    secret text not null,
+    mfa boolean not null,
+    created_at timestamptz not null default now()
+  );
+  -- "subject" ist die feste Kennung beim Anbieter. "label" (meist die E-Mail-Adresse) dient nur der Anzeige.
+  create table sso_identities (
+    provider_id uuid not null references sso_providers on delete cascade,
+    subject text not null,
+    user_id uuid not null references users,
+    label text not null,
+    primary key (provider_id, subject),
+    unique (provider_id, user_id)
+  );
+  -- "pending": beim Anbieter angemeldet, aber der Code aus der App fehlt noch
+  alter table sessions
+    add provider_id uuid references sso_providers on delete cascade,
+    add pending boolean not null default false;
+  `,
 ];

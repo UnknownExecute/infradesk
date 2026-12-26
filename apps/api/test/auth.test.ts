@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ApiController } from '../src/api.controller';
 import { createApp } from '../src/app';
 import { AuthController } from '../src/auth.controller';
+import { SsoController } from '../src/sso.controller';
 import { Db } from '../src/db';
 import { base32, codeAt, stepNow } from '../src/totp';
 import { openTestDb } from './database';
@@ -71,7 +72,7 @@ describe('Anmeldung einrichten', () => {
     expect(set).toMatch(/HttpOnly/i);
     expect(set).toMatch(/SameSite=Strict/i);
     expect((await admin.call('GET', '/state')).body).toMatchObject({ login: true, user: { name: 'Dominik', admin: true } });
-    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, server: false, secondRequired: false, setup: false, user: null, tenants: [] });
+    expect((await new Browser().call('GET', '/state')).body).toEqual({ login: true, server: false, secondRequired: false, setup: false, waiting: false, sso: [], user: null, tenants: [] });
     expect((await new Browser().call('POST', '/auth/enable', { login: 'boese', password: SECRET })).status).not.toBe(200);
     expect((await new Browser().call('PUT', '/me', { name: 'Böse' })).status).toBe(401);
   });
@@ -84,7 +85,7 @@ describe('Anmeldung einrichten', () => {
 });
 
 describe('Jede Adresse', () => {
-  const routes = [ApiController, AuthController].flatMap((c) =>
+  const routes = [ApiController, AuthController, SsoController].flatMap((c) =>
     Object.getOwnPropertyNames(c.prototype)
       .map((k) => (c.prototype as unknown as Record<string, object>)[k]!)
       .filter((f) => Reflect.hasMetadata('method', f))
@@ -95,7 +96,7 @@ describe('Jede Adresse', () => {
   it('nennt, wer sie aufrufen darf', () => {
     expect(routes.length).toBeGreaterThan(25);
     for (const r of routes) expect(r.need, r.path).toBeTruthy();
-    expect(routes.filter((r) => r.need === 'public').map((r) => r.path).sort()).toEqual(['auth/accept', 'auth/enable', 'auth/invite', 'auth/login', 'auth/logout', 'me', 'state']);
+    expect(routes.filter((r) => r.need === 'public').map((r) => r.path).sort()).toEqual(['auth/accept', 'auth/enable', 'auth/invite', 'auth/login', 'auth/logout', 'auth/sso/callback', 'auth/sso/code', 'auth/sso/start', 'me', 'state']);
   });
   it('ist ohne Anmeldung gesperrt', async () => {
     for (const r of routes.filter((x) => x.need !== 'public')) expect((await new Browser().call(r.method, url(r.path), r.method === 'GET' ? undefined : {})).status, r.path).toBe(401);
@@ -230,7 +231,7 @@ describe('Einladungslinks', () => {
     const one = (await admin.call('POST', `/users/${id}/invite`)).body.token;
     const two = (await admin.call('POST', `/users/${id}/invite`)).body.token;
     expect((await new Browser().call('POST', '/auth/invite', { token: one })).status).toBe(404);
-    expect((await new Browser().call('POST', '/auth/invite', { token: two })).body).toEqual({ name: 'link', login: 'link' });
+    expect((await new Browser().call('POST', '/auth/invite', { token: two })).body).toEqual({ name: 'link', login: 'link', sso: false });
     // Bis der Link benutzt ist, gilt das alte Passwort
     expect((await new Browser().login('link')).status).toBe(200);
     await db.system((q) => q("update invites set expires_at = now() - interval '1 minute'"));

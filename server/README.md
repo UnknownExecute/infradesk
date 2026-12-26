@@ -25,6 +25,10 @@ Diese Anleitung richtet InfraDesk mit PostgreSQL, HTTPS und täglicher Sicherung
 
 Auf dem PC je Kunde im Menü „Als Datei sichern“, auf dem Server den Kunden anlegen und „Sicherung laden“. Der Plan kommt vollständig mit, das Protokoll der bisherigen Änderungen und die Benutzer nicht.
 
+## Mit dem Firmenkonto anmelden (SSO)
+
+In `.env` muss `SECRET` gesetzt sein, damit das Client-Geheimnis verschlüsselt gespeichert wird. Danach geht alles in InfraDesk unter „Benutzer und Rechte“, „Anmeldung über SSO“. Der Server muss den Anbieter erreichen können. Hat ein eigener Keycloak ein selbst ausgestelltes Zertifikat, braucht der Dienst dessen Zertifizierungsstelle über `NODE_EXTRA_CA_CERTS`. Auf dem Testserver ohne HTTPS geht ein Keycloak im eigenen Netz, Microsoft 365 nicht.
+
 ## Sicherung
 
 Jeden Tag entsteht eine Datei im Ordner `sicherungen`, ältere als `KEEP_DAYS` Tage werden gelöscht. **Kopiere den Ordner täglich an einen zweiten Ort**, zum Beispiel auf ein NAS, das die Dateien per SSH abholt. Lesen darf sie nur `root`. Sonst sind bei einem Ausfall des Servers auch die Sicherungen weg. Die Dateien enthalten alle Kundendaten und gehören verschlüsselt aufbewahrt.

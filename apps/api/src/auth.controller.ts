@@ -1,9 +1,10 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { Me, Need, sessionToken } from './auth.guard';
+import { Me, Need, sessionToken, setSession } from './auth.guard';
 import { AuthService, type User } from './auth.service';
 import { parse, title } from './parse';
+import { SsoService } from './sso.service';
 import { PlansService } from './plans.service';
 
 const Name = z.object({ name: title });
@@ -30,19 +31,24 @@ export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(PlansService) private readonly plans: PlansService,
+    @Inject(SsoService) private readonly sso: SsoService,
   ) {}
 
   @Get('state')
   @Need('public')
-  async state(@Me() user?: User) {
+  async state(@Req() req: Request, @Me() user?: User) {
     const complete = !!user && this.auth.complete(user);
+    const login = await this.auth.active();
     return {
-      login: await this.auth.active(),
+      login,
       server: this.auth.config.server,
       secondRequired: this.auth.config.secondRequired,
       user: user ?? null,
       /** Angemeldet, aber der zweite Faktor fehlt noch */
       setup: !!user && !complete,
+      /** Über SSO angemeldet, aber der Code aus der App fehlt noch */
+      waiting: login && !user && !!(await this.auth.waiting(sessionToken(req, this.auth.config.cookie))),
+      sso: login ? await this.sso.offered() : [],
       tenants: complete ? await this.plans.tenants(user) : [],
     };
   }
@@ -92,8 +98,8 @@ export class AuthController {
   @Need('public')
   @HttpCode(200)
   async invite(@Body() body: unknown) {
-    const { name, login } = await this.auth.invite(parse(Invite, body).token);
-    return { name, login };
+    const user = await this.auth.invite(parse(Invite, body).token);
+    return { name: user.name, login: user.login, sso: this.auth.mayAcceptBySso(user) };
   }
 
   @Post('auth/accept')
@@ -183,9 +189,8 @@ export class AuthController {
     return this.auth.removeAiKey(user, id);
   }
 
-  /** Der Schlüssel steht nur in einem Cookie, das Skripte der Seite nicht lesen können. */
   private signIn(res: Response, token: string) {
-    res.cookie(this.auth.config.cookie, token, { httpOnly: true, secure: this.auth.config.https, sameSite: 'strict', path: '/', maxAge: 14 * 864e5 });
+    setSession(res, this.auth.config, token);
     return {};
   }
 }
