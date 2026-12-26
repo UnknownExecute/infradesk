@@ -1,0 +1,58 @@
+# Testserver ohne Webserver und HTTPS. Nur auf 127.0.0.1 erreichbar oder, mit ADDRESS, auf einer privaten Adresse. Siehe README.md.
+name: infradesk-test
+
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    ports: ['${ADDRESS:-127.0.0.1}:${PORT:-5290}:5190']
+    environment:
+      INFRADESK_URL: http://${ADDRESS:-localhost}:${PORT:-5290}
+      INFRADESK_TEST: 'on'
+      INFRADESK_SECRET: ${SECRET:-}
+      DATABASE_URL: postgres://infradesk:${DB_PASSWORD:?DB_PASSWORD fehlt in der Datei .env}@db:5432/infradesk
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 1g
+    memswap_limit: 1g
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: infradesk
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: infradesk
+    volumes:
+      - database:/var/lib/postgresql
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      test: [CMD, pg_isready, -U, infradesk, -h, 127.0.0.1]
+      interval: 5s
+      retries: 20
+
+  backup:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    entrypoint: [sh, /backup.sh]
+    environment:
+      PGHOST: db
+      PGUSER: infradesk
+      PGDATABASE: infradesk
+      PGPASSWORD: ${DB_PASSWORD}
+      KEEP_DAYS: ${KEEP_DAYS:-7}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./sicherungen:/sicherungen
+    mem_limit: 256m
+    memswap_limit: 256m
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  database:

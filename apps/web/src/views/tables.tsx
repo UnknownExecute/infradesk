@@ -1,16 +1,19 @@
 import { Download, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { CATEGORY_LABEL, deviceType } from '../model/catalog';
-import { cableAt, deviceLabel, itemOf, personOf, resolvePort, roomOf, trace, type PortRef } from '../model/graph';
-import { addPerson, removeSelection, showDevice, useStore } from '../model/store';
-import type { Cable, Doc, Task } from '../model/types';
+import { CATEGORY_LABEL, COMPANY, deviceType, today, uid } from '@infradesk/model';
+import { cableAt, deviceLabel, itemOf, personOf, resolvePort, placeName, trace, type PortRef } from '@infradesk/model';
+import { locked, addPerson, removeSelection, showDevice, showItem, useStore } from '../model/store';
+import type { Cable, Doc, Task } from '@infradesk/model';
+import { ConnectionsTab } from './connections';
+import { NetworkTab } from './network';
+import { EvidenceTab, SecurityTab } from './security';
 import { targetName } from '../panels/dialogs';
 import { tracePortOf } from '../plan/geometry';
-import { Button, daysUntil, dueText, dueTone, formatDate, IconButton } from '../ui/kit';
+import { Button, daysUntil, dueText, dueTone, formatDate, IconButton, Segmented } from '../ui/kit';
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+export const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
-function Page({ title, info, tools, children }: { title: string; info?: string; tools?: ReactNode; children: ReactNode }) {
+export function Page({ title, info, tools, children }: { title: string; info?: string; tools?: ReactNode; children: ReactNode }) {
   return (
     <main className="absolute inset-0 overflow-y-auto bg-panel pt-14">
       <div className="mx-auto max-w-6xl px-4 pt-7 pb-16 sm:px-8">
@@ -27,14 +30,14 @@ function Page({ title, info, tools, children }: { title: string; info?: string; 
   );
 }
 
-const Filter = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) => (
+export const Filter = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) => (
   <div className="relative">
     <Search size={16} className="absolute top-3 left-3 text-soft" aria-hidden />
     <input className="field w-64 pl-9" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
   </div>
 );
 
-const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
+export const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
   <div className="overflow-x-auto">
     <table className="w-full border-collapse text-sm">
       <thead>
@@ -50,11 +53,13 @@ const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
     </table>
   </div>
 );
-const TD = 'px-3 py-2.5 align-top first:pl-0';
-const TR = 'border-b border-line hover:bg-sunk/70';
+export const TD = 'px-3 py-2.5 align-top first:pl-0';
+export const TR = 'border-b border-line hover:bg-sunk/70';
 
-export function download(name: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+export const download = (name: string, text: string, type: string) => downloadBlob(name, new Blob([text], { type }));
+
+export function downloadBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -68,7 +73,7 @@ const plug = (doc: Doc, p: PortRef | undefined) =>
 const isFixed = (doc: Doc, c: Cable) => [c.a, c.b].some((p) => resolvePort(doc, p)?.def.side === 'rear' && resolvePort(doc, p)?.def.through);
 
 /** Verhindert, dass Tabellenprogramme Zellen als Formel ausführen */
-const csvCell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+export const csvCell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
 
 export function CablesView() {
   const doc = useStore((s) => s.doc);
@@ -139,6 +144,34 @@ export function CablesView() {
 }
 
 export function DevicesView() {
+  const tab = useStore((s) => s.devicesTab);
+  const tabs = (
+    <Segmented
+      label="Bereich der Geräte"
+      value={tab}
+      onChange={(devicesTab) => useStore.setState({ devicesTab })}
+      options={[
+        { id: 'plan', label: 'Im Plan' },
+        { id: 'network', label: 'Im Netz gefunden' },
+        { id: 'connections', label: 'Anbindungen' },
+      ]}
+    />
+  );
+  if (tab === 'plan') return <DeviceTable tabs={tabs} />;
+  if (tab === 'connections')
+    return (
+      <Page title="Geräte" info="Vergleicht, was Proxmox, Firewalls, Omada und Docker melden, mit dem Plan." tools={tabs}>
+        <ConnectionsTab />
+      </Page>
+    );
+  return (
+    <Page title="Geräte" info="Vergleicht, was im Netz antwortet, mit dem Plan." tools={tabs}>
+      <NetworkTab />
+    </Page>
+  );
+}
+
+function DeviceTable({ tabs }: { tabs: ReactNode }) {
   const doc = useStore((s) => s.doc);
   const [q, setQ] = useState('');
   const rows = doc.devices
@@ -149,15 +182,21 @@ export function DevicesView() {
         device,
         type,
         place: item ? `${item.name === device.name ? '' : item.name}${device.unit !== undefined ? `, HE ${device.unit}` : ''}`.replace(/^, /, '') : '',
-        room: item ? (roomOf(doc, item)?.name ?? '') : '',
+        room: item ? (placeName(doc, item) ?? '') : '',
         person: personOf(doc, device)?.name ?? '',
         ports: type.ports.filter((p) => p.side === 'front' || !p.through),
       };
     })
     .filter((r) => !['blank', 'cable-guide'].includes(r.type.category))
-    .filter((r) => norm(`${r.device.name} ${r.type.vendor} ${r.type.model} ${CATEGORY_LABEL[r.type.category]} ${r.place} ${r.room} ${r.person} ${r.device.ip ?? ''} ${r.device.serial ?? ''}`).includes(norm(q)));
+    .filter((r) => norm(`${r.device.name} ${r.type.vendor} ${r.type.model} ${CATEGORY_LABEL[r.type.category]} ${r.place} ${r.room} ${r.person} ${r.device.ip ?? ''} ${r.device.mac ?? ''} ${r.device.serial ?? ''}`).includes(norm(q)));
   return (
-    <Page title="Geräte" info={`${rows.length} Geräte`} tools={<Filter value={q} onChange={setQ} placeholder="Name, Modell, IP oder Raum" />}>
+    <Page title="Geräte" info={`${rows.length} Geräte`} tools={
+        <>
+          {tabs}
+          <Filter value={q} onChange={setQ} placeholder="Name, Modell, IP oder Raum" />
+        </>
+      }
+    >
       <Table head={['Name', 'Modell', 'IP-Adresse', 'Standort', 'Ports belegt', 'Gekauft']}>
         {rows.map(({ device, type, place, room, person, ports }) => (
           <tr key={device.id} className={TR}>
@@ -224,8 +263,8 @@ export function PeopleView() {
               <td className={TD}>{edit('phone', 'Telefon')}</td>
               <td className={TD}>
                 {desk ? (
-                  <button type="button" className="py-1 text-left font-medium underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan', selection: { type: 'item', id: desk.id }, traced: tracePortOf(doc, desk), outageId: undefined })}>
-                    {desk.name}, {roomOf(doc, desk)?.name}
+                  <button type="button" className="py-1 text-left font-medium underline underline-offset-4" onClick={() => showItem(desk.id, {traced: tracePortOf(doc, desk), outageId: undefined })}>
+                    {desk.name}, {placeName(doc, desk)}
                   </button>
                 ) : (
                   <span className="inline-block py-1 text-soft">kein Platz</span>
@@ -244,7 +283,45 @@ export function PeopleView() {
   );
 }
 
+const TABS = [
+  { id: 'dates', label: 'Termine' },
+  { id: 'security', label: 'Sicherheit (ISO 27001)' },
+  { id: 'evidence', label: 'Nachweise' },
+] as const;
+const TAB_INFO: Record<(typeof TABS)[number]['id'], string> = {
+  dates: 'Wartungen für ein Gerät planst du direkt am Gerät, am Schrank oder am Dienst.',
+  security: 'Wiederkehrende Aufgaben, die Audits verlangen und die auch ohne Audit schützen.',
+  evidence: 'Was wann von wem gemacht wurde.',
+};
+
 export function MaintenanceView() {
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('dates');
+  const add = () => {
+    const id = uid('t');
+    useStore.getState().update((d) => void d.tasks.push({ id, title: 'Neue Aufgabe', targetId: COMPANY, due: today(), everyMonths: 0, steps: [] }));
+    if (!locked()) useStore.setState({ taskId: id });
+  };
+  return (
+    <Page
+      title={tab === 'evidence' ? 'Wartungsnachweise' : 'Wartung'}
+      info={TAB_INFO[tab]}
+      tools={
+        <>
+          <Segmented label="Bereich der Wartung" value={tab} onChange={setTab} options={[...TABS]} />
+          {tab === 'dates' && (
+            <Button icon={<Plus size={16} />} onClick={add}>
+              Aufgabe für die Firma
+            </Button>
+          )}
+        </>
+      }
+    >
+      {tab === 'dates' ? <Dates /> : tab === 'security' ? <SecurityTab /> : <EvidenceTab />}
+    </Page>
+  );
+}
+
+function Dates() {
   const doc = useStore((s) => s.doc);
   const tasks = [...doc.tasks].sort((a, b) => a.due.localeCompare(b.due));
   const groups: { title: string; tasks: Task[] }[] = [
@@ -253,11 +330,10 @@ export function MaintenanceView() {
     { title: 'Später', tasks: tasks.filter((t) => daysUntil(t.due) > 14) },
   ].filter((g) => g.tasks.length);
   const log = Object.entries(doc.history)
-    .flatMap(([id, list]) => list.map((h) => ({ ...h, target: id })))
+    .flatMap(([id, list]) => list.map((h) => ({ ...h, targetId: id })))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 30);
   return (
-    <Page title="Wartung" info="Neue Wartungen planst du direkt am Gerät oder Schrank.">
       <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr]">
         <div className="space-y-7">
           {groups.map((g) => (
@@ -295,7 +371,7 @@ export function MaintenanceView() {
             {log.map((h) => (
               <li key={h.id}>
                 <div className="text-soft">
-                  {formatDate(h.date)}, {targetName(doc, h.target)}
+                  {formatDate(h.date)}, {h.target ?? targetName(doc, h.targetId)}, {h.by}
                 </div>
                 <div>{h.text}</div>
               </li>
@@ -304,6 +380,5 @@ export function MaintenanceView() {
           </ol>
         </section>
       </div>
-    </Page>
   );
 }

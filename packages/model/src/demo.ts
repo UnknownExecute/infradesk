@@ -1,5 +1,5 @@
 import { portId } from './graph';
-import type { Cable, Device, Doc, Item, ItemKind, Opening, Person, Room } from './types';
+import type { Cable, Device, Doc, Item, ItemKind, Opening, Person, Room, Service } from './types';
 
 const day = (now: Date, offset: number) => {
   const d = new Date(now);
@@ -231,12 +231,72 @@ export function demoDoc(now = new Date()): Doc {
   wire(p(ups1, 'nic1'), p(sw2, 21), GREY, 'Cat6a', 2);
   wire(p(ups2, 'nic1'), p(sw2, 22), GREY, 'Cat6a', 3);
 
+  const services: Service[] = [];
+  const run = (kind: Service['kind'], name: string, on: Device, extra: Partial<Service> = {}) => {
+    const s: Service = { id: `s-${services.length + 1}`, kind, name, deviceId: on.id, ...extra };
+    services.push(s);
+    return s;
+  };
+  for (const [host, version] of [[s1, '9'], [s2, '8']] as const) run('system', 'Proxmox VE', host, { product: 'proxmox-ve', version, url: `https://${host.ip}:8006`, port: 8006, ip: host.ip });
+  run('system', 'Debian', s3, { product: 'debian', version: '12', ip: s3.ip, port: 22 });
+  const backup = 'Jede Nacht auf BACKUP-01, 30 Tage';
+  const dbVm = run('vm', 'VM Datenbank', s1, { product: 'debian', version: '12', ip: '10.0.40.31', backup });
+  const db = run('service', 'PostgreSQL', s1, { parentId: dbVm.id, product: 'postgresql', version: '13', ip: '10.0.40.31', port: 5432 });
+  const files = run('service', 'Dateifreigaben', nas, { ip: nas.ip, port: 445, backup: 'Jede Nacht auf BACKUP-01, 90 Tage' });
+  const appVm = run('vm', 'VM Anwendungen', s2, { product: 'ubuntu', version: '22.04', ip: '10.0.40.32', backup });
+  run('container', 'Warenwirtschaft', s2, { parentId: appVm.id, ip: '10.0.40.32', port: 443, url: 'https://10.0.40.32', dependsOn: [db.id], ownerId: people[0]!.id });
+  run('container', 'Nextcloud', s2, { parentId: appVm.id, product: 'nextcloud', version: '30', ip: '10.0.40.32', port: 8443, url: 'https://10.0.40.32:8443', dependsOn: [db.id, files.id], ownerId: people[9]!.id });
+  run('service', 'Sicherung', s3, { dependsOn: [files.id], note: 'Prüft jeden Morgen, ob alle Sicherungen gelaufen sind.' });
+
+  /* Zwei kleine Standorte mit eigener Firewall */
+  const branch = (siteId: string, code: string, net: string, seats: number) => {
+    rooms.push(
+      { id: `r-${siteId}-1`, siteId, name: 'Büro', x: 0, y: 0, w: 560, h: 420, floor: 'oak' },
+      { id: `r-${siteId}-2`, siteId, name: 'Technik', x: 560, y: 0, w: 220, h: 420, floor: 'concrete' },
+    );
+    openings.push(
+      { ...open('door', 560, 330, 90, 'v', 1), siteId }, { ...open('door', 280, 420, 100, 'h'), siteId },
+      { ...open('window', 140, 0, 160, 'h'), siteId }, { ...open('window', 400, 0, 160, 'h'), siteId },
+    );
+    const rack = add('rack', `Schrank ${code}`, 700, 80, 80, 80, 0, { siteId, rack: { units: 12, purpose: 'network' } });
+    const fw = dev('firewall-1u', `FW-${code}`, rack.id, { unit: 11, ip: `${net}.1` });
+    const sw = dev('switch-24', `SW-${code}`, rack.id, { unit: 9, ip: `${net}.2` });
+    wire(p(fw, 1), p(sw, 24), '#d8315b', 'Cat6a', 0.5);
+    for (let i = 0; i < seats; i++) {
+      const desk = add('desk', `Platz ${code} ${i + 1}`, 130 + (i % 2) * 250, 85 + Math.floor(i / 2) * 190, 160, 80, 0, { siteId });
+      const nb = dev('laptop', `NB-${code}-${i + 1}`, desk.id, { ip: `${net}.${20 + i}` });
+      wire(p(nb, 'lan'), p(sw, i + 1), '#2f7de1', 'Cat6a', 12);
+    }
+    return fw;
+  };
+  const graz = branch('site-graz', 'GRZ', '10.1.0', 4);
+  const salzburg = branch('site-sbg', 'SBG', '10.2.0', 3);
+  const branches: Pick<Doc, 'sites' | 'tunnels' | 'uplinks'> = {
+    sites: [
+      { id: 'main', name: 'Zentrale Linz', address: 'Hauptplatz, 4020 Linz', lat: 48.3059, lon: 14.2865, networks: ['10.0.0.0/16'], x: 0, y: 0 },
+      { id: 'site-graz', name: 'Filiale Graz', address: 'Hauptplatz, 8010 Graz', lat: 47.0709, lon: 15.4383, networks: ['10.1.0.0/16'], floor: 'Erdgeschoss', trunkY: 220, x: 520, y: 330 },
+      { id: 'site-sbg', name: 'Lager Salzburg', address: 'Residenzplatz, 5020 Salzburg', lat: 47.7986, lon: 13.0472, networks: ['10.2.0.0/16'], floor: 'Erdgeschoss', trunkY: 220, x: -520, y: 330 },
+    ],
+    tunnels: [
+      { id: 'tu-1', a: router.id, b: graz.id, type: 'ipsec', status: 'up' },
+      { id: 'tu-2', a: router.id, b: salzburg.id, type: 'ipsec', status: 'up' },
+      { id: 'tu-3', a: salzburg.id, b: graz.id, type: 'wireguard', status: 'down', note: 'Ausweichweg, falls die Zentrale ausfällt. Seit dem Tausch der Leitung in Graz gestört.' },
+    ],
+    uplinks: [
+      { id: 'up-1', siteId: 'main', name: 'Glasfaser', deviceId: router.id, ip: '203.0.113.10', speed: '1000/300 Mbit/s', status: 'up' },
+      { id: 'up-2', siteId: 'main', name: 'LTE Reserve', deviceId: router.id, speed: '100/50 Mbit/s', status: 'up' },
+      { id: 'up-3', siteId: 'site-graz', name: 'Kabel Internet', deviceId: graz.id, ip: '198.51.100.20', speed: '250/50 Mbit/s', status: 'up' },
+      { id: 'up-4', siteId: 'site-sbg', name: 'DSL', deviceId: salzburg.id, ip: '198.51.100.40', speed: '100/20 Mbit/s', status: 'up' },
+    ],
+  };
+
   const steps = (...texts: string[]) => texts.map((text) => ({ text, done: false }));
   return {
     version: 1,
     company: 'Muster GmbH',
     floor: 'Erdgeschoss',
     trunkY: 500,
+    ...branches,
     rooms,
     openings,
     items,
@@ -244,6 +304,8 @@ export function demoDoc(now = new Date()): Doc {
     devices,
     cables,
     vlans,
+    services,
+    files: [],
     tasks: [
       {
         id: 't-1',
@@ -303,12 +365,17 @@ export const emptyDoc = (): Doc => ({
   company: 'Neue Firma',
   floor: 'Erdgeschoss',
   trunkY: 300,
+  sites: [],
+  tunnels: [],
+  uplinks: [],
   rooms: [],
   openings: [],
   items: [],
   people: [],
   devices: [],
   cables: [],
+  services: [],
+  files: [],
   tasks: [],
   history: {},
   vlans: {},

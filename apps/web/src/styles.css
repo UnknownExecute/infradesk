@@ -130,7 +130,7 @@ svg.scene text {
 
 @keyframes flow {
   to {
-    stroke-dashoffset: -24;
+    stroke-dashoffset: var(--flow, -24px);
   }
 }
 @keyframes led {

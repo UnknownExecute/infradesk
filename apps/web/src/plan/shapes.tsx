@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { FloorKind, Item, Opening, Person, Room } from '../model/types';
+import type { FloorKind, Item, Opening, Person, Room } from '@infradesk/model';
 
 export const WALL = 12;
 
@@ -248,6 +248,15 @@ export const ItemShape = memo(function ItemShape({
           <circle cx={X + 56} cy="0" r="3" fill="#59646a" />
           <rect x={w / 2 - 90} y={Y + 8} width="60" height={h - 16} rx="3" fill="#24282a" />
           {[-75, -45].flatMap((x) => [-9, 9].map((y) => <circle key={`${x}${y}`} cx={w / 2 + x} cy={y} r="6.5" fill="none" stroke="#7d8587" />))}
+        </>
+      );
+    case 'gateway':
+      return (
+        <>
+          <rect x={X + 2} y={Y + 3} width={w} height={h} rx="5" fill="#000" opacity=".2" />
+          <rect x={X} y={Y} width={w} height={h} rx="5" fill="#24292b" stroke="#0e1011" strokeWidth="1.2" />
+          <path d="M0 -9L7.5 -6V0C7.5 5 4 7.6 0 9.4C-4 7.6 -7.5 5 -7.5 0V-6Z" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx={w / 2 - 6} cy={h / 2 - 6} r="1.8" fill={offline ? '#ff5563' : '#4be08e'} />
         </>
       );
     case 'tv':

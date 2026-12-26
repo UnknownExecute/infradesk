@@ -1,9 +1,14 @@
 import { Cable as CableIcon, Copy, FlipHorizontal2, Plus, RotateCw, Trash2, Unplug, X, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '../model/catalog';
-import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '../model/graph';
-import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, today, uid, useStore } from '../model/store';
-import type { Cable, Device, Item, PortDef, Room } from '../model/types';
+import { CABLE_COLORS, CATEGORY_LABEL, DEVICE_TYPES, deviceType, VLANS } from '@infradesk/model';
+import { isGateway, lostServices, placeName, siteById, siteList, siteOfDevice } from '@infradesk/model';
+import { GatewayLinks, SiteOutage, SitePanel, TunnelPanel, UplinkPanel } from '../sites/SitePanels';
+import { addService, isHost, ServiceList } from '../views/services';
+import { cableAt, deviceLabel, farEnd, itemOf, outage, personOf, portId, resolvePort, roomOf, splitPort } from '@infradesk/model';
+import { today, uid } from '@infradesk/model';
+import { addDevice, addHistory, addItem, addPerson, removeSelection, showDevice, useStore } from '../model/store';
+import type { Cable, Device, Item, PortDef, Room } from '@infradesk/model';
+import { Files } from './files';
 import { FLOORS } from '../plan/shapes';
 import { rotateItem } from '../plan/PlanView';
 import { Button, dueText, dueTone, Field, formatDate, IconButton } from '../ui/kit';
@@ -11,7 +16,7 @@ import { Button, dueText, dueTone, Field, formatDate, IconButton } from '../ui/k
 const update = (fn: Parameters<ReturnType<typeof useStore.getState>['update']>[0], tag?: string) =>
   useStore.getState().update(fn, tag);
 
-const Section = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
+export const Section = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
   <section className="border-t border-line px-4 py-3">
     <div className="mb-2 flex min-h-7 items-center justify-between">
       <h3 className="text-sm font-semibold">{title}</h3>
@@ -21,7 +26,7 @@ const Section = ({ title, action, children }: { title: string; action?: ReactNod
   </section>
 );
 
-function Shell({ kicker, title, onRename, children, footer }: { kicker: string; title: string; onRename?: (v: string) => void; children: ReactNode; footer?: ReactNode }) {
+export function Shell({ kicker, title, onRename, children, footer }: { kicker: string; title: string; onRename?: (v: string) => void; children: ReactNode; footer?: ReactNode }) {
   return (
     <aside
       aria-label="Details"
@@ -52,14 +57,14 @@ function Shell({ kicker, title, onRename, children, footer }: { kicker: string; 
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4 py-1 text-sm">
     <dt className="shrink-0 text-soft">{label}</dt>
     <dd className="min-w-0 text-right break-words">{children}</dd>
   </div>
 );
 
-const LinkButton = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
+export const LinkButton = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
   <button type="button" onClick={onClick} className="text-right font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
     {children}
   </button>
@@ -118,7 +123,9 @@ function History({ targetId }: { targetId: string }) {
       <ol className="space-y-2">
         {entries?.map((h) => (
           <li key={h.id} className="text-sm">
-            <span className="text-soft">{formatDate(h.date)}</span>
+            <span className="text-soft">
+              {formatDate(h.date)}, {h.by}
+            </span>
             <div>{h.text}</div>
           </li>
         ))}
@@ -128,7 +135,7 @@ function History({ targetId }: { targetId: string }) {
   );
 }
 
-function Tasks({ targetId }: { targetId: string }) {
+export function Tasks({ targetId }: { targetId: string }) {
   const all = useStore((s) => s.doc.tasks);
   const tasks = all.filter((t) => t.targetId === targetId);
   const add = () => {
@@ -164,7 +171,7 @@ function DevicePanel({ device }: { device: Device }) {
   const outageId = useStore((s) => s.outageId);
   const type = deviceType(device.typeId);
   const item = itemOf(doc, device);
-  const field = (key: 'ip' | 'serial' | 'bought' | 'note' | 'name', value: string) =>
+  const field = (key: 'ip' | 'mac' | 'serial' | 'firmware' | 'bought' | 'note' | 'name', value: string) =>
     update((d) => {
       const x = d.devices.find((y) => y.id === device.id)!;
       if (key === 'name') x.name = value;
@@ -173,7 +180,8 @@ function DevicePanel({ device }: { device: Device }) {
   const lost = outageId === device.id ? [...outage(doc, device.id)] : [];
   const people = new Set(lost.map((id) => personOf(doc, doc.devices.find((d) => d.id === id)!)?.name).filter(Boolean));
   const ports = type.ports.filter((p) => p.side === 'front' || !p.through);
-  const active = ['switch', 'router'].includes(type.category);
+  const active = ['switch', 'router', 'firewall'].includes(type.category) || doc.services.some((s) => s.deviceId === device.id);
+  const down = outageId === device.id ? lostServices(doc, new Set([device.id, ...lost])) : new Set<string>();
   return (
     <Shell
       kicker={`${CATEGORY_LABEL[type.category]}, ${type.vendor === 'Standard' ? '' : `${type.vendor} `}${type.model}`}
@@ -202,13 +210,19 @@ function DevicePanel({ device }: { device: Device }) {
               <li key={id}>{deviceLabel(doc, doc.devices.find((d) => d.id === id)!)}</li>
             ))}
           </ul>
-          <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan' })}>
+          {down.size > 0 && (
+            <p className="mt-2">
+              <b>Diese Dienste gehen nicht:</b> {doc.services.filter((s) => down.has(s.id)).map((s) => s.name).join(', ')}
+            </p>
+          )}
+          <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => useStore.setState({ view: 'plan', siteId: siteOfDevice(doc, device) })}>
             Im Raumplan ansehen
           </button>
         </div>
       )}
+      {isGateway(device) && siteList(doc).length > 1 && <SiteOutage id={device.id} />}
       <dl className="px-4 pb-3">
-        <Row label="Standort">
+        <Row label="Steht in">
           {item ? (
             <LinkButton onClick={() => showDevice(device.id)}>
               {item.name}
@@ -218,8 +232,9 @@ function DevicePanel({ device }: { device: Device }) {
             'unbekannt'
           )}
         </Row>
-        {item && <Row label="Raum">{roomOf(doc, item)?.name ?? 'außerhalb'}</Row>}
+        {item && <Row label="Raum">{placeName(doc, item) ?? 'außerhalb'}</Row>}
       </dl>
+      {isGateway(device) && <GatewayLinks device={device} />}
       {ports.length > 0 && (
         <Section title={`Anschlüsse (${ports.filter((p) => cableAt(doc, portId(device.id, p.key))).length} von ${ports.length} belegt)`}>
           <ul>
@@ -237,9 +252,15 @@ function DevicePanel({ device }: { device: Device }) {
           <Field label="Gekauft am">
             <input type="date" className="field" value={device.bought ?? ''} onChange={(e) => field('bought', e.target.value)} />
           </Field>
+          <Field label="MAC-Adresse">
+            <input className="field" value={device.mac ?? ''} onChange={(e) => field('mac', e.target.value)} />
+          </Field>
+          <Field label="Seriennummer">
+            <input className="field" value={device.serial ?? ''} onChange={(e) => field('serial', e.target.value)} />
+          </Field>
           <div className="col-span-2">
-            <Field label="Seriennummer">
-              <input className="field" value={device.serial ?? ''} onChange={(e) => field('serial', e.target.value)} />
+            <Field label="Firmware">
+              <input className="field" value={device.firmware ?? ''} onChange={(e) => field('firmware', e.target.value)} />
             </Field>
           </div>
           <div className="col-span-2">
@@ -249,6 +270,19 @@ function DevicePanel({ device }: { device: Device }) {
           </div>
         </div>
       </Section>
+      {(isHost(device) || doc.services.some((s) => s.deviceId === device.id)) && (
+        <Section
+          title="Dienste"
+          action={
+            <Button variant="ghost" className="min-h-7 px-2" icon={<Plus size={15} />} onClick={() => addService(device.id)}>
+              Anlegen
+            </Button>
+          }
+        >
+          <ServiceList deviceId={device.id} compact />
+        </Section>
+      )}
+      <Files targetId={device.id} />
       <Tasks targetId={device.id} />
       <History targetId={device.id} />
     </Shell>
@@ -257,15 +291,18 @@ function DevicePanel({ device }: { device: Device }) {
 
 const DESK_TYPES = DEVICE_TYPES.filter((t) => ['pc', 'laptop', 'phone', 'printer', 'tv'].includes(t.category));
 const KIND: Record<Item['kind'], string> = {
-  desk: 'Schreibtisch', outlet: 'Netzwerkdose', ap: 'Access Point', printer: 'Drucker', rack: 'Schrank', table: 'Tisch', sofa: 'Sofa', plant: 'Pflanze', cabinet: 'Regal', kitchen: 'Küche', tv: 'Display',
+  desk: 'Schreibtisch', outlet: 'Netzwerkdose', ap: 'Access Point', printer: 'Drucker', rack: 'Schrank', table: 'Tisch', sofa: 'Sofa', plant: 'Pflanze', cabinet: 'Regal', kitchen: 'Küche', tv: 'Display', gateway: 'Firewall oder Router',
 };
 
 function ItemPanel({ item }: { item: Item }) {
   const doc = useStore((s) => s.doc);
   const editing = useStore((s) => s.editing);
+  const view = useStore((s) => s.view);
   const person = doc.people.find((p) => p.id === item.personId);
   const devices = doc.devices.filter((d) => d.itemId === item.id);
   const tech = !['table', 'sofa', 'plant', 'cabinet', 'kitchen'].includes(item.kind);
+  /** Steht nur ein Gerät für das Möbel, etwa beim Drucker, gehört alles zum Gerät */
+  const own = item.rack || item.kind === 'desk' || !devices[0] ? item.id : devices[0].id;
   const change = (fn: (i: Item) => void, tag?: string) => update((d) => fn(d.items.find((i) => i.id === item.id)!), tag);
   const assign = (value: string) => {
     if (value === 'new') {
@@ -283,7 +320,7 @@ function ItemPanel({ item }: { item: Item }) {
   };
   const duplicate = () => {
     const { id: _id, personId: _p, ...rest } = item;
-    const own = item.kind === 'outlet' ? 'outlet-2' : ['ap', 'printer', 'tv'].includes(item.kind) ? devices[0]?.typeId : undefined;
+    const own = item.kind === 'outlet' ? 'outlet-2' : ['ap', 'printer', 'tv', 'gateway'].includes(item.kind) ? devices[0]?.typeId : undefined;
     addItem({ ...rest, name: `${item.name} Kopie`, x: item.x + (item.rot % 180 ? item.h : item.w) + 20 }, own);
   };
   return (
@@ -334,9 +371,11 @@ function ItemPanel({ item }: { item: Item }) {
       )}
       {item.rack && (
         <div className="space-y-3 px-4 pb-4">
-          <Button variant="solid" className="w-full" onClick={() => useStore.setState({ view: 'rack', rackId: item.id, selection: undefined })}>
-            Schrank öffnen
-          </Button>
+          {view !== 'rack' && (
+            <Button variant="solid" className="w-full" onClick={() => useStore.setState({ view: 'rack', rackId: item.id, selection: undefined })}>
+              Schrank öffnen
+            </Button>
+          )}
           <Field label="Höheneinheiten">
             <select
               className="field"
@@ -400,7 +439,8 @@ function ItemPanel({ item }: { item: Item }) {
           </div>
         </Section>
       )}
-      {(tech || item.rack) && item.kind !== 'desk' && <Tasks targetId={item.rack || !devices[0] ? item.id : devices[0].id} />}
+      {tech && <Files targetId={own} />}
+      {tech && item.kind !== 'desk' && <Tasks targetId={own} />}
       {tech && <History targetId={item.id} />}
       {editing && !tech && (
         <Section title="Größe in Zentimetern">
@@ -513,6 +553,18 @@ export function Inspector() {
     case 'device': {
       const device = doc.devices.find((d) => d.id === sel.id);
       return device ? <DevicePanel key={device.id} device={device} /> : null;
+    }
+    case 'site': {
+      const site = siteById(doc, sel.id);
+      return site ? <SitePanel key={site.id} site={site} /> : null;
+    }
+    case 'tunnel': {
+      const tunnel = doc.tunnels.find((t) => t.id === sel.id);
+      return tunnel ? <TunnelPanel key={tunnel.id} tunnel={tunnel} /> : null;
+    }
+    case 'uplink': {
+      const uplink = doc.uplinks.find((u) => u.id === sel.id);
+      return uplink ? <UplinkPanel key={uplink.id} uplink={uplink} /> : null;
     }
     case 'port':
       return <PortPanel key={sel.id} id={sel.id} />;

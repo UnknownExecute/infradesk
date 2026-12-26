@@ -1,6 +1,6 @@
 import { ChevronRight, X } from 'lucide-react';
 import { useMemo } from 'react';
-import { itemOf, personOf, resolvePort, trace, type PortRef } from '../model/graph';
+import { itemOf, personOf, resolvePort, trace, type PortRef } from '@infradesk/model';
 import { showDevice, useStore } from '../model/store';
 import { IconButton } from '../ui/kit';
 

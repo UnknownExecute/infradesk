@@ -1,26 +1,30 @@
 import { Check, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { CATEGORY_LABEL, deviceType } from '../model/catalog';
-import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '../model/graph';
-import { connect, connectProblem, finishTask, showDevice, useStore } from '../model/store';
-import type { Doc, Task } from '../model/types';
+import { CATEGORY_LABEL, COMPANY, TUNNEL_LABEL, placeName, siteList, tunnelName, WHOLE, fromTemplate, securityTemplate, type Check as Proof, SERVICE_LABEL, deviceType, serviceSoftware } from '@infradesk/model';
+import { cableAt, deviceLabel, itemOf, personOf, portId, resolvePort, roomOf } from '@infradesk/model';
+import { connectProblem } from '@infradesk/model';
+import { locked, sayLocked, connect, finishTask, showDevice, showItem, useStore } from '../model/store';
+import type { Doc, Task } from '@infradesk/model';
 import { tracePortOf } from '../plan/geometry';
-import { Button, Dialog, dueText, Field, IconButton } from '../ui/kit';
+import { TEMPLATE_OPTIONS } from '../views/security';
+import { Button, Dialog, dueText, Field, IconButton, Segmented } from '../ui/kit';
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 export function targetName(doc: Doc, id: string) {
+  if (id === COMPANY) return WHOLE;
   const d = doc.devices.find((x) => x.id === id);
-  return d ? deviceLabel(doc, d) : (doc.items.find((i) => i.id === id)?.name ?? 'unbekannt');
+  return d ? deviceLabel(doc, d) : ([...doc.items, ...doc.services].find((i) => i.id === id)?.name ?? 'unbekannt');
 }
 
 /** Öffnet das Objekt, zu dem eine Wartung gehört. */
 export function openTarget(id: string) {
   const { doc } = useStore.getState();
   if (doc.devices.some((d) => d.id === id)) return showDevice(id);
+  if (doc.services.some((s) => s.id === id)) return useStore.setState({ serviceId: id });
   const item = doc.items.find((i) => i.id === id);
   if (item?.rack) useStore.setState({ view: 'rack', rackId: id, selection: undefined, traced: undefined });
-  else if (item) useStore.setState({ view: 'plan', selection: { type: 'item', id } });
+  else if (item) showItem(id);
 }
 
 export function ConnectDialog({ from }: { from: string }) {
@@ -38,7 +42,7 @@ export function ConnectDialog({ from }: { from: string }) {
         const itemRoom = item && roomOf(doc, item);
         return {
           device,
-          where: [item?.name !== device.name && item?.name, itemRoom?.name].filter(Boolean).join(', '),
+          where: [item?.name !== device.name && item?.name, item && placeName(doc, item)].filter(Boolean).join(', '),
           near: item && here ? (itemRoom === room ? 0 : 1e5) + Math.hypot(item.x - here.x, item.y - here.y) : 1e9,
           ports: deviceType(device.typeId).ports
             // Vom Schreibtisch aus steckt niemand hinten am Patchfeld
@@ -84,11 +88,11 @@ export function SearchDialog() {
       return {
         id: p.id,
         title: p.name,
-        info: [p.role, desk ? `${desk.name}, ${roomOf(doc, desk)?.name ?? ''}` : 'ohne Platz'].filter(Boolean).join(', '),
+        info: [p.role, desk ? `${desk.name}, ${placeName(doc, desk) ?? ''}` : 'ohne Platz'].filter(Boolean).join(', '),
         hay: `${p.name} ${p.role} ${p.phone ?? ''}`,
         go: () =>
           desk
-            ? useStore.setState({ view: 'plan', editing: false, selection: { type: 'item', id: desk.id }, traced: tracePortOf(doc, desk), outageId: undefined })
+            ? showItem(desk.id, { editing: false, traced: tracePortOf(doc, desk), outageId: undefined })
             : useStore.setState({ view: 'people' }),
       };
     });
@@ -101,14 +105,29 @@ export function SearchDialog() {
           id: d.id,
           title: d.name,
           info: [CATEGORY_LABEL[t.category], d.ip, personOf(doc, d)?.name ?? (item?.name !== d.name ? item?.name : undefined)].filter(Boolean).join(', '),
-          hay: `${d.name} ${t.vendor} ${t.model} ${CATEGORY_LABEL[t.category]} ${d.ip ?? ''} ${d.serial ?? ''} ${d.note ?? ''}`,
+          hay: `${d.name} ${t.vendor} ${t.model} ${CATEGORY_LABEL[t.category]} ${d.ip ?? ''} ${d.mac ?? ''} ${d.serial ?? ''} ${d.note ?? ''}`,
           go: () => showDevice(d.id),
         };
       });
     const racks = doc.items
       .filter((i) => i.rack)
       .map((i) => ({ id: i.id, title: i.name, info: `Schrank, ${i.rack!.units} HE`, hay: `${i.name} schrank rack`, go: () => useStore.setState({ view: 'rack', rackId: i.id, selection: undefined, traced: undefined }) }));
-    return [...people, ...racks, ...devices];
+    const services = doc.services.map((s) => ({
+      id: s.id,
+      title: s.name,
+      info: [SERVICE_LABEL[s.kind], doc.devices.find((d) => d.id === s.deviceId)?.name, s.ip].filter(Boolean).join(', '),
+      hay: `${s.name} ${SERVICE_LABEL[s.kind]} ${serviceSoftware(s)} ${s.ip ?? ''} ${s.url ?? ''} ${s.note ?? ''}`,
+      go: () => useStore.setState({ view: 'services', serviceId: s.id }),
+    }));
+    const sites = siteList(doc).map((s) => ({
+      id: s.id, title: s.name, info: ['Standort', s.address].filter(Boolean).join(', '), hay: `${s.name} standort ${s.address ?? ''} ${s.networks.join(' ')}`,
+      go: () => useStore.setState({ view: 'sites', selection: { type: 'site', id: s.id } }),
+    }));
+    const tunnels = doc.tunnels.map((t) => ({
+      id: t.id, title: tunnelName(doc, t), info: `Tunnel, ${TUNNEL_LABEL[t.type]}`, hay: `${tunnelName(doc, t)} tunnel vpn ${TUNNEL_LABEL[t.type]} ${t.note ?? ''}`,
+      go: () => useStore.setState({ view: 'sites', selection: { type: 'tunnel', id: t.id } }),
+    }));
+    return [...people, ...sites, ...tunnels, ...racks, ...devices, ...services];
   }, [doc]);
   const hits = all.filter((x) => norm(query).split(/\s+/).every((w) => norm(x.hay).includes(w))).slice(0, 40);
   const pick = (i: number) => {
@@ -131,7 +150,8 @@ export function SearchDialog() {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setActive((a) => Math.min(hits.length - 1, a + 1)));
             if (e.key === 'ArrowUp') (e.preventDefault(), setActive((a) => Math.max(0, a - 1)));
-            if (e.key === 'Enter') pick(active);
+            // Ohne preventDefault drückt dieselbe Taste den ersten Knopf im Fenster, das sich öffnet
+            if (e.key === 'Enter') (e.preventDefault(), pick(active));
           }}
         />
       </div>
@@ -155,10 +175,12 @@ export function TaskDialog({ id }: { id: string }) {
   const { update, endGesture, say } = useStore.getState();
   const task = doc.tasks.find((t) => t.id === id);
   const [note, setNote] = useState('');
+  const [result, setResult] = useState<Proof['result']>('ok');
   const [step, setStep] = useState('');
   const close = () => useStore.setState({ taskId: undefined });
   if (!task) return null;
   const change = (fn: (t: Task) => void, tag?: string) => update((d) => fn(d.tasks.find((t) => t.id === id)!), tag);
+  const controls = securityTemplate(task.template)?.controls;
   const open = task.steps.filter((s) => !s.done).length;
   return (
     <Dialog title="Wartung" onClose={close}>
@@ -167,10 +189,17 @@ export function TaskDialog({ id }: { id: string }) {
           <input className="field text-base font-semibold" value={task.title} onChange={(e) => change((t) => (t.title = e.target.value), `tt-${id}`)} />
         </Field>
         <p className="text-sm">
-          <button type="button" className="font-medium underline underline-offset-4" onClick={() => (close(), openTarget(task.targetId))}>
-            {targetName(doc, task.targetId)}
-          </button>
-          <span className="text-soft">, {dueText(task.due)}</span>
+          {task.targetId === COMPANY ? (
+            <span className="font-medium">{WHOLE}</span>
+          ) : (
+            <button type="button" className="font-medium underline underline-offset-4" onClick={() => (close(), openTarget(task.targetId))}>
+              {targetName(doc, task.targetId)}
+            </button>
+          )}
+          <span className="text-soft">
+            , {dueText(task.due)}
+            {controls && `, ISO 27001 Anhang A ${controls.join(', ')}`}
+          </span>
         </p>
         <div className="grid grid-cols-2 gap-2.5">
           <Field label="Fällig am">
@@ -188,7 +217,26 @@ export function TaskDialog({ id }: { id: string }) {
           </Field>
         </div>
         <div>
-          <h3 className="mb-1 text-sm font-semibold">Checkliste</h3>
+          <div className="mb-1 flex min-h-9 items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold">Checkliste</h3>
+            {!task.steps.length && (
+              <select
+                aria-label="Vorlage"
+                className="field w-64"
+                value=""
+                onChange={(e) => change((t) => void Object.assign(t, fromTemplate(securityTemplate(e.target.value)!)))}
+              >
+                <option value="" disabled>
+                  Vorlage übernehmen
+                </option>
+                {TEMPLATE_OPTIONS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <ul>
             {task.steps.map((s, i) => (
               <li key={i} className="flex items-center gap-1">
@@ -217,7 +265,16 @@ export function TaskDialog({ id }: { id: string }) {
             </IconButton>
           </form>
         </div>
-        <Field label="Notiz für den Verlauf">
+        <Segmented
+          label="Ergebnis"
+          value={result}
+          onChange={setResult}
+          options={[
+            { id: 'ok', label: 'In Ordnung' },
+            { id: 'issues', label: 'Mängel gefunden' },
+          ]}
+        />
+        <Field label={result === 'ok' ? 'Notiz für den Verlauf' : 'Welche Mängel? Dafür entsteht eine Folgeaufgabe in zwei Wochen.'}>
           <textarea className="field" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -227,8 +284,10 @@ export function TaskDialog({ id }: { id: string }) {
           <Button
             variant="solid"
             icon={<Check size={17} />}
+            disabled={result === 'issues' && !note.trim()}
             onClick={() => {
-              finishTask(id, note);
+              if (locked()) return sayLocked();
+              finishTask(id, note, result);
               close();
               say(task.everyMonths ? 'Erledigt und im Verlauf eingetragen. Der nächste Termin steht.' : 'Erledigt und im Verlauf eingetragen.');
             }}

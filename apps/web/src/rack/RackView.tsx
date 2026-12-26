@@ -1,11 +1,12 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '../model/catalog';
-import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '../model/graph';
-import { addDevice, connect, connectProblem, firstFree, removeSelection, useStore } from '../model/store';
-import type { Cable, Device, Doc, Item, PortDef } from '../model/types';
+import { siteById, siteIdOf, siteList, CABLE_COLORS, DEVICE_TYPES, deviceType, RACK_W, UNIT, VLANS } from '@infradesk/model';
+import { cableAt, deviceLabel, farEnd, freeAt, itemOf, outage, portId, resolvePort, splitPort, trace } from '@infradesk/model';
+import { connectProblem, firstFree } from '@infradesk/model';
+import { addDevice, connect, removeSelection, useStore } from '../model/store';
+import type { Cable, Device, Doc, Item, PortDef } from '@infradesk/model';
 import { insetsFor, ZoomBar } from '../plan/PlanView';
-import { Button } from '../ui/kit';
+import { Button, MARK } from '../ui/kit';
 import { drag, usePanZoom } from '../ui/usePanZoom';
 import { Chassis, FaceDefs, Port, type PortState } from './Faceplate';
 
@@ -122,6 +123,7 @@ export function RackView() {
   const traced = useStore((s) => s.traced);
   const outageId = useStore((s) => s.outageId);
   const cableColor = useStore((s) => s.cableColor);
+  const preview = useStore((s) => s.preview);
   const { set, select, traceFrom, update, endGesture, say } = useStore.getState();
   const [vlanView, setVlanView] = useState(false);
   const [moving, setMoving] = useState<Moving>();
@@ -130,7 +132,8 @@ export function RackView() {
   const { ref, cam, fit, toWorld, startPan, zoomBy, multi } = usePanZoom(0.25, 7);
 
   const racks = doc.items.filter((i) => i.rack);
-  const rack = racks.find((i) => i.id === rackId) ?? racks[0];
+  const siteId = useStore((s) => s.siteId);
+  const rack = racks.find((i) => i.id === rackId) ?? racks.find((i) => siteIdOf(i) === siteId) ?? racks[0];
   const units = rack?.rack?.units ?? 0;
 
   const fitAll = useCallback(
@@ -170,7 +173,7 @@ export function RackView() {
       const s = useStore.getState();
       if (e.key === 'Escape') {
         if (s.selection || s.traced || s.outageId) set({ selection: undefined, traced: undefined, outageId: undefined });
-        else set({ view: 'plan' });
+        else set({ view: 'plan', siteId: siteIdOf(s.doc.items.find((i) => i.id === s.rackId)) });
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && s.selection?.type === 'cable') removeSelection(s.selection);
     };
@@ -407,6 +410,25 @@ export function RackView() {
               })}
           </g>
 
+          {preview && (
+            <g data-preview pointerEvents="none" fill="none" strokeWidth="4">
+              {inside.filter((d) => preview.marks.has(d.id)).map((d) => (
+                <rect key={d.id} data-mark={preview.marks.get(d.id)} x="-3" y={topOf(units, d.unit!, deviceType(d.typeId).units) - 3} width={RACK_W + 6} height={deviceType(d.typeId).units * UNIT + 6} rx="4" stroke={MARK[preview.marks.get(d.id)!]} />
+              ))}
+              {drawn.filter((c) => preview.marks.has(c.cable.id)).map((c) => (
+                <path key={c.cable.id} d={c.d} stroke={MARK[preview.marks.get(c.cable.id)!]} strokeWidth="9" strokeOpacity=".5" />
+              ))}
+              {preview.before.devices.filter((d) => d.itemId === rack.id && d.unit !== undefined && !doc.devices.some((x) => x.id === d.id)).map((d) => (
+                <g key={d.id} data-mark="gone" transform={`translate(0 ${topOf(units, d.unit!, deviceType(d.typeId).units)})`}>
+                  <g opacity=".35">
+                    <Chassis typeId={d.typeId} name={d.name} side="front" />
+                  </g>
+                  <rect x="-3" y="-3" width={RACK_W + 6} height={deviceType(d.typeId).units * UNIT + 6} rx="4" stroke={MARK.gone} strokeDasharray="10 6" />
+                </g>
+              ))}
+            </g>
+          )}
+
           {moving?.unit !== undefined && (
             <g transform={`translate(0 ${topOf(units, moving.unit, deviceType(moving.typeId).units)})`} pointerEvents="none">
               <g opacity=".85">
@@ -500,22 +522,28 @@ export function RackView() {
       )}
 
       <div className="absolute top-[68px] left-4 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2">
-        <div className="float flex items-center gap-1 p-1">
-          <Button variant="ghost" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', selection: undefined })}>
-            Raumplan
+        <div className="float flex min-w-0 items-center gap-1 p-1">
+          <Button variant="ghost" className="shrink-0" icon={<ArrowLeft size={17} />} onClick={() => set({ view: 'plan', siteId: siteIdOf(rack), selection: undefined })}>
+            <span className="max-[599px]:sr-only">Raumplan</span>
           </Button>
           <select
             aria-label="Schrank wählen"
-            className="min-h-9 rounded-lg bg-sunk px-2 font-semibold"
+            className="min-h-9 min-w-0 rounded-lg bg-sunk px-2 font-semibold"
             value={rack.id}
             onChange={(e) => set({ rackId: e.target.value, selection: undefined })}
           >
             {racks.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.name}
+                {siteList(doc).length > 1 && ` (${siteById(doc, siteIdOf(r))?.name})`}
               </option>
             ))}
           </select>
+          <Button variant="ghost" className="shrink-0" aria-pressed={selection?.type === 'item'} onClick={() => set({ selection: { type: 'item', id: rack.id }, traced: undefined })}>
+            <span>
+              Details<span className="max-[599px]:sr-only"> und Fotos</span>
+            </span>
+          </Button>
         </div>
       </div>
 

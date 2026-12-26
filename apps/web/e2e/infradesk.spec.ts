@@ -24,12 +24,24 @@ const settle = async (l: Locator) => {
 const details = (page: Page) => page.getByRole('complementary', { name: 'Details' });
 const port = (page: Page, name: string) => page.locator(`[data-port="${name}"]`);
 
+const firstName = (page: Page) => page.getByRole('row').nth(1).getByRole('textbox').first();
+const saved = (page: Page) => page.waitForResponse((r) => r.url().endsWith('/changes') && r.ok());
+const newTenant = async (page: Page, name: string, template: 'demo' | 'empty') => {
+  await page.request.put('/api/me', { data: { name: 'Tester' } });
+  return (await (await page.request.post('/api/tenants', { data: { name, template } })).json()).id as string;
+};
+
 let errors: string[];
+let tenant: string;
 test.beforeEach(async ({ page }) => {
   errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // Jeder Test arbeitet mit einem eigenen Kunden
+  tenant = await newTenant(page, `Testfirma ${test.info().testId}`, 'demo');
+  await page.addInitScript((id) => localStorage.getItem('infradesk.tenant') ?? localStorage.setItem('infradesk.tenant', id), tenant);
   await page.goto('/');
+  await expect(page.getByRole('button', { name: /^Kunde: / })).toBeVisible();
 });
 test.afterEach(() => expect(errors).toEqual([]));
 
@@ -107,8 +119,7 @@ test('Leeren Plan einrichten: Raum, Tür, Schreibtisch, Person, Dose', async ({ 
   await page.getByRole('dialog').getByRole('button', { name: '1', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Kabelweg' })).toContainText('Dose 01');
 
-  // Bleibt nach dem Neuladen erhalten
-  await page.waitForTimeout(400);
+  // Bleibt nach sofortigem Neuladen erhalten
   await page.reload();
   await expect(page.getByRole('button', { name: 'Max Muster', exact: true })).toBeVisible();
 });
@@ -164,8 +175,102 @@ test('Ungültige Sicherung wird abgelehnt, gültige geladen', async ({ page }) =
   await expect(page.getByRole('status')).toContainText('Sicherung geladen');
 });
 
+test('Zwei Kunden bleiben getrennt', async ({ page }) => {
+  await page.getByRole('button', { name: /^Kunde: / }).click();
+  await page.getByRole('button', { name: 'Neuer Kunde' }).click();
+  await page.getByLabel('Name des Kunden').fill('Zweitfirma');
+  await page.getByRole('button', { name: 'Anlegen' }).click();
+  await expect(page.getByRole('button', { name: 'Kunde: Zweitfirma' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Anna Berger', exact: true })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Kunde: Zweitfirma' }).click();
+  await page.getByRole('button', { name: `Testfirma ${test.info().testId}`, exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Anna Berger', exact: true })).toBeVisible();
+});
+
+test('Protokoll nennt Person, Gerät und Änderung', async ({ page }) => {
+  await page.getByRole('button', { name: 'Geräte' }).click();
+  await page.keyboard.press('Control+k');
+  await page.getByLabel('Suchbegriff').fill('SRV-01');
+  await page.keyboard.press('Enter');
+  const done = saved(page);
+  await details(page).getByLabel('IP-Adresse').fill('10.0.40.99');
+  await done;
+  await page.getByRole('button', { name: 'Protokoll' }).click();
+  const first = page.getByRole('main').getByRole('listitem').first();
+  await expect(first).toContainText('Tester');
+  await expect(first).toContainText('Gerät SRV-01 geändert: IP-Adresse von „10.0.40.11“ auf „10.0.40.99“');
+});
+
+test('Änderung aus einem anderen Fenster wird nicht überschrieben', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto('/');
+  for (const p of [page, other]) await p.getByRole('button', { name: 'Personen' }).click();
+  const done = saved(other);
+  await firstName(other).fill('Erste Fassung');
+  await done;
+  // Ohne Fokuswechsel weiß das erste Fenster noch nichts davon
+  await firstName(page).fill('Zweite Fassung');
+  await expect(page.getByText('anderswo geändert')).toBeVisible();
+  await expect(firstName(page)).toHaveValue('Erste Fassung');
+  errors = errors.filter((e) => !e.includes('409'));
+});
+
+test('Ohne Verbindung geht nichts verloren', async ({ page }) => {
+  await page.getByRole('button', { name: 'Personen' }).click();
+  await page.route('**/changes', (r) => r.abort());
+  await firstName(page).fill('Offline Geändert');
+  await expect(page.getByText('Nicht gespeichert')).toBeVisible();
+  await page.unroute('**/changes');
+  await expect(page.getByText('Nicht gespeichert')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Personen' }).click();
+  await expect(firstName(page)).toHaveValue('Offline Geändert');
+  errors = errors.filter((e) => !e.includes('ERR_FAILED'));
+});
+
+test('Erster Start fragt nach Name und Kunde', async ({ page }) => {
+  await page.goto('http://localhost:5182');
+  await page.getByLabel(/Dein Name/).fill('Dominik');
+  await page.getByLabel('Name des Kunden').fill('Musterfirma');
+  await page.getByRole('button', { name: 'Loslegen' }).click();
+  await expect(page.getByRole('button', { name: 'Kunde: Musterfirma' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Anna Berger', exact: true })).toBeVisible();
+});
+
 for (const area of ['Verkabelung', 'Geräte', 'Personen'])
   test(`${area} zeigt Daten`, async ({ page }) => {
     await page.getByRole('button', { name: area }).click();
     await expect(page.getByRole('row').nth(5)).toBeVisible();
   });
+
+test('Kabel im Raumplan von der Dose zum Arbeitsplatz ziehen', async ({ page }) => {
+  const box = page.locator('[data-name="Dose 02"]');
+  const desk = page.getByRole('button', { name: 'Jonas Huber', exact: true });
+  await settle(desk);
+  // Der PC steckt schon, also fragt InfraDesk, was dazukommt
+  await pull(page, await center(box), await center(desk));
+  await page.getByRole('dialog').getByRole('button', { name: 'Telefon' }).click();
+  await expect(details(page)).toContainText('TEL-10');
+  await expect(details(page)).toContainText('Patchfeld B, Port 2');
+  await expect(page.getByRole('navigation', { name: 'Kabelweg' })).toContainText('Dose 02');
+  await page.getByRole('button', { name: /^Rückgängig/ }).click();
+  await expect(details(page)).not.toContainText('TEL-10');
+  await expect(details(page).getByRole('button', { name: 'Kabel an LAN abziehen' })).toHaveCount(1);
+
+  // Wartet genau ein Gerät, steckt das Kabel sofort, auch vom Arbeitsplatz aus gezogen
+  await details(page).getByRole('button', { name: 'Kabel an LAN abziehen' }).click();
+  await expect(details(page)).not.toContainText('SW-01, Port 2');
+  await settle(desk);
+  await pull(page, await center(page.locator('[data-plug]')), await center(box));
+  await expect(details(page)).toContainText('SW-01, Port 2');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Im Modus Einrichten verschiebt Ziehen die Dose, das Kabel hängt am Griff
+  await page.getByRole('button', { name: 'Einrichten' }).click();
+  await settle(desk);
+  await box.click();
+  await settle(desk);
+  await pull(page, await center(page.locator('[data-plug]')), await center(desk));
+  await expect(page.getByRole('dialog')).toContainText('Was bekommt das Kabel');
+});

@@ -1,57 +1,64 @@
 import { create } from 'zustand';
-import { deviceType } from './catalog';
-import { demoDoc, emptyDoc } from './demo';
-import { cableAt, freeAt, portId, resolvePort, splitPort } from './graph';
-import type { Cable, Device, Doc, HistoryEntry, Item, Opening, Person, Room } from './types';
+import {
+  cableAt, deviceType, docProblems, emptyDoc, freeAt, fromEntities, parseEntity, portId, resolvePort, toEntities,
+  MAIN, completeTask, connectProblem, siteIdOf, newCable, nextName, remove, today, uid,
+  type Check, type Device, type Doc, type HistoryEntry, type Item, type Opening, type Person, type Room,
+} from '@infradesk/model';
 
-export type View = 'plan' | 'rack' | 'cables' | 'devices' | 'people' | 'maintenance';
-export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person';
+export type View = 'sites' | 'plan' | 'rack' | 'services' | 'cables' | 'devices' | 'people' | 'maintenance' | 'docs' | 'log';
+export type SelType = 'item' | 'device' | 'port' | 'cable' | 'room' | 'opening' | 'person' | 'service' | 'site' | 'tunnel' | 'uplink' | 'file';
 export interface Selection {
   type: SelType;
   id: string;
 }
-export type Layer = 'cables' | 'names' | 'wifi' | 'service';
+export type Layer = 'cables' | 'names' | 'wifi' | 'service' | 'links';
+export type SitesMode = 'schema' | 'map';
 
-const KEY = 'infradesk.doc.v1';
+const SITES_MODE = 'infradesk.sites';
 
-export const uid = (prefix: string) =>
-  `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-
-export const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
-};
-
-/** Prüft eine geladene oder importierte Datei so weit, dass die Oberfläche damit arbeiten kann. */
-export function parseDoc(raw: string): Doc | undefined {
+/** Prüft eine Sicherungsdatei. Liefert nur Pläne, die der Server auch annimmt. */
+export function parseDoc(raw: unknown): Doc | undefined {
   try {
-    const d = JSON.parse(raw) as Doc;
-    const lists = [d.rooms, d.openings, d.items, d.people, d.devices, d.cables, d.tasks];
-    if (d.version !== 1 || !lists.every(Array.isArray)) return undefined;
-    d.devices.forEach((x) => deviceType(x.typeId));
-    if (d.cables.some((c) => !resolvePort(d, c.a) || !resolvePort(d, c.b))) return undefined;
-    return { ...d, history: d.history ?? {}, vlans: d.vlans ?? {} };
+    const d = raw as Doc;
+    if (d.version !== 1) return undefined;
+    const entities = toEntities({ ...d, history: d.history ?? {}, vlans: d.vlans ?? {}, services: d.services ?? [], sites: d.sites ?? [], tunnels: d.tunnels ?? [], uplinks: d.uplinks ?? [], files: d.files ?? [] });
+    const doc = fromEntities(entities.map((e) => ({ ...e, data: parseEntity(e.kind, e.id, e.data) })));
+    return docProblems(doc).length ? undefined : doc;
   } catch {
     return undefined;
   }
 }
 
-function load(): Doc {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return parseDoc(raw) ?? demoDoc();
-  } catch {
-    /* Speicher gesperrt: mit Beispieldaten weiter */
-  }
-  return demoDoc();
+/** Vorschlag, der gerade im Plan gezeigt wird. Der Plan ist so lange nicht änderbar. */
+export interface Preview {
+  id: string;
+  rev: number;
+  /** Der gespeicherte Plan, zu dem die Vorschau zurückkehrt */
+  before: Doc;
+  /** Neue und geänderte Räume, Möbel, Geräte, Kabel */
+  marks: Map<string, 'new' | 'changed'>;
 }
 
+export type DevicesTab = 'plan' | 'network' | 'connections';
+
 interface State {
+  /** Name der Person, die gerade arbeitet */
+  userName: string;
+  /** Darf Kunden, Benutzer und KI-Zugriff verwalten */
+  admin: boolean;
+  /** Darf diesen Kunden nur ansehen */
+  readOnly: boolean;
   doc: Doc;
   past: Doc[];
   future: Doc[];
   tag?: string;
   view: View;
+  devicesTab: DevicesTab;
+  /** Standort, dessen Raumplan offen ist */
+  siteId: string;
+  sitesMode: SitesMode;
+  /** Standort, zu dem die Karte einmal fährt */
+  mapFocus?: string;
   rackId?: string;
   selection?: Selection;
   /** Port, dessen Kabelweg hervorgehoben ist */
@@ -63,6 +70,9 @@ interface State {
   cableColor: string;
   searchOpen: boolean;
   taskId?: string;
+  serviceId?: string;
+  fileId?: string;
+  preview?: Preview;
   toast?: { text: string; key: number };
 
   /** Ändert das Dokument. Aufrufe mit gleichem `tag` werden zu einem Rückgängig-Schritt. */
@@ -70,26 +80,51 @@ interface State {
   endGesture: () => void;
   undo: () => void;
   redo: () => void;
+  /** Ersetzt den Plan durch einen anderen. Lässt sich rückgängig machen. */
   replaceDoc: (doc: Doc) => void;
+  showPreview: (doc: Doc, preview: Preview) => void;
+  endPreview: () => void;
+  /** Zeigt den Stand des Servers. `keepView` bleibt an derselben Stelle im Plan. */
+  loadDoc: (doc: Doc, keepView: boolean) => void;
   set: (patch: Partial<State>) => void;
   select: (selection?: Selection) => void;
   traceFrom: (port?: string) => void;
   openRack: (rackId: string) => void;
+  /** Zeigt die Standorte und merkt sich die gewählte Ansicht. */
+  showSites: (mode: SitesMode, focus?: string) => void;
   say: (text: string) => void;
 }
 
+/** Vorschau oder nur Leserecht: Der Plan ist gerade nicht änderbar. */
+export const locked = () => useStore.getState().readOnly || !!useStore.getState().preview;
+export const sayLocked = () => {
+  const { readOnly, say } = useStore.getState();
+  say(readOnly ? 'Du darfst diesen Kunden nur ansehen.' : 'Das ist nur eine Vorschau. Entscheide zuerst über den Vorschlag.');
+};
+const blocked = (): Partial<State> => {
+  queueMicrotask(sayLocked);
+  return {};
+};
+
 export const useStore = create<State>()((set, get) => ({
-  doc: load(),
+  userName: '',
+  admin: false,
+  devicesTab: 'plan',
+  readOnly: false,
+  doc: emptyDoc(),
   past: [],
   future: [],
   view: 'plan',
+  siteId: MAIN,
+  sitesMode: localStorage.getItem(SITES_MODE) === 'map' ? 'map' : 'schema',
   editing: false,
-  layers: { cables: true, names: true, wifi: false, service: true },
+  layers: { cables: true, names: true, wifi: false, service: true, links: true },
   cableColor: '#2f7de1',
   searchOpen: false,
 
   update: (fn, tag) =>
     set((s) => {
+      if (s.preview || s.readOnly) return blocked();
       const doc = structuredClone(s.doc);
       fn(doc);
       const joined = tag !== undefined && tag === s.tag;
@@ -99,30 +134,53 @@ export const useStore = create<State>()((set, get) => ({
   undo: () =>
     set((s) => {
       const doc = s.past.at(-1);
-      if (!doc) return s;
+      if (!doc || s.preview) return s;
       return { ...clean(s, doc), past: s.past.slice(0, -1), future: [s.doc, ...s.future] };
     }),
   redo: () =>
     set((s) => {
       const doc = s.future[0];
-      if (!doc) return s;
+      if (!doc || s.preview) return s;
       return { ...clean(s, doc), past: [...s.past, s.doc], future: s.future.slice(1) };
     }),
   replaceDoc: (doc) =>
+    set((s) =>
+      s.preview || s.readOnly
+        ? blocked()
+        : {
+            doc,
+            past: [...s.past, s.doc],
+            future: [],
+            view: 'plan',
+            siteId: MAIN,
+            rackId: undefined,
+            selection: undefined,
+            traced: undefined,
+            outageId: undefined,
+          },
+    ),
+  showPreview: (doc, preview) => set((s) => ({ ...clean(s, doc), preview, editing: false, taskId: undefined, connectFrom: undefined })),
+  endPreview: () => set((s) => (s.preview ? { ...clean(s, s.preview.before), preview: undefined } : s)),
+  loadDoc: (doc, keepView) =>
     set((s) => ({
-      doc,
-      past: [...s.past, s.doc],
+      ...(keepView
+        ? { ...clean(s, doc), taskId: doc.tasks.some((t) => t.id === s.taskId) ? s.taskId : undefined }
+        : {
+            doc, tag: undefined, view: 'plan', siteId: MAIN, rackId: undefined, selection: undefined, traced: undefined,
+            outageId: undefined, connectFrom: undefined, taskId: undefined, serviceId: undefined, fileId: undefined, editing: doc.rooms.length === 0 && !s.readOnly,
+          }),
+      past: [],
       future: [],
-      view: 'plan',
-      rackId: undefined,
-      selection: undefined,
-      traced: undefined,
-      outageId: undefined,
+      preview: undefined,
     })),
   set: (patch) => set(patch),
-  select: (selection) => set({ selection }),
+  select: (selection) => set((s) => ({ selection: (s.preview || s.readOnly) && !exists(s.doc, selection) ? undefined : selection })),
   traceFrom: (traced) => set({ traced, outageId: undefined }),
   openRack: (rackId) => set({ view: 'rack', rackId }),
+  showSites: (sitesMode, mapFocus) => {
+    localStorage.setItem(SITES_MODE, sitesMode);
+    set({ view: 'sites', sitesMode, mapFocus });
+  },
   say: (text) => {
     const key = Date.now();
     set({ toast: { text, key } });
@@ -132,7 +190,9 @@ export const useStore = create<State>()((set, get) => ({
 
 const exists = (doc: Doc, sel?: Selection) => {
   if (!sel) return false;
-  const list = { item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people };
+  // Den ersten Standort gibt es immer
+  if (sel.type === 'site' && sel.id === MAIN) return true;
+  const list = { site: doc.sites, tunnel: doc.tunnels, uplink: doc.uplinks, item: doc.items, device: doc.devices, cable: doc.cables, room: doc.rooms, opening: doc.openings, person: doc.people, service: doc.services, file: doc.files };
   return sel.type === 'port'
     ? !!resolvePort(doc, sel.id)
     : (list[sel.type] as { id: string }[]).some((x) => x.id === sel.id);
@@ -146,73 +206,41 @@ function clean(s: State, doc: Doc): Partial<State> {
     tag: undefined,
     selection: exists(doc, s.selection) ? s.selection : undefined,
     traced: s.traced && resolvePort(doc, s.traced) ? s.traced : undefined,
-    outageId: doc.devices.some((d) => d.id === s.outageId) ? s.outageId : undefined,
+    siteId: doc.sites.some((x) => x.id === s.siteId) ? s.siteId : MAIN,
+    outageId: [...doc.devices, ...doc.tunnels, ...doc.uplinks].some((d) => d.id === s.outageId) ? s.outageId : undefined,
     connectFrom: s.connectFrom && resolvePort(doc, s.connectFrom) ? s.connectFrom : undefined,
+    serviceId: doc.services.some((x) => x.id === s.serviceId) ? s.serviceId : undefined,
+    fileId: doc.files.some((x) => x.id === s.fileId) ? s.fileId : undefined,
     ...(rackGone ? { rackId: undefined, view: 'plan' as const } : {}),
   };
 }
-
-let timer: ReturnType<typeof setTimeout> | undefined;
-let warned = false;
-useStore.subscribe((s, prev) => {
-  if (s.doc === prev.doc) return;
-  clearTimeout(timer);
-  timer = setTimeout(save, 300);
-});
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(useStore.getState().doc));
-  } catch {
-    if (!warned) useStore.getState().say('Dieser Browser speichert nicht. Bitte als Datei sichern.');
-    warned = true;
-  }
-}
-if (typeof window !== 'undefined') window.addEventListener('pagehide', save);
 
 /* ---------- Fachliche Aktionen ---------- */
 
 const st = () => useStore.getState();
 
-const dropDevices = (doc: Doc, ids: Set<string>) => {
-  const gone = (port: string) => ids.has(splitPort(port)[0]);
-  doc.devices = doc.devices.filter((d) => !ids.has(d.id));
-  doc.cables = doc.cables.filter((c) => !gone(c.a) && !gone(c.b));
-  doc.tasks = doc.tasks.filter((t) => !ids.has(t.targetId));
-  for (const k of Object.keys(doc.vlans)) if (gone(k)) delete doc.vlans[k];
-  for (const id of ids) delete doc.history[id];
-};
+/** Neues landet am Standort, dessen Plan offen ist */
+const here = () => (st().siteId === MAIN ? {} : { siteId: st().siteId });
 
 export function removeSelection(sel: Selection) {
-  st().update((doc) => {
-    if (sel.type === 'item') {
-      dropDevices(doc, new Set(doc.devices.filter((d) => d.itemId === sel.id).map((d) => d.id)));
-      doc.items = doc.items.filter((i) => i.id !== sel.id);
-      doc.tasks = doc.tasks.filter((t) => t.targetId !== sel.id);
-      delete doc.history[sel.id];
-    } else if (sel.type === 'device') dropDevices(doc, new Set([sel.id]));
-    else if (sel.type === 'cable') doc.cables = doc.cables.filter((c) => c.id !== sel.id);
-    else if (sel.type === 'room') doc.rooms = doc.rooms.filter((r) => r.id !== sel.id);
-    else if (sel.type === 'opening') doc.openings = doc.openings.filter((o) => o.id !== sel.id);
-    else if (sel.type === 'person') {
-      doc.people = doc.people.filter((p) => p.id !== sel.id);
-      doc.items.forEach((i) => i.personId === sel.id && delete i.personId);
-    }
-  });
+  if (sel.type === 'port') return;
+  const { type, id } = sel;
+  st().update((doc) => remove(doc, type, id));
   useStore.setState((s) => clean(s, s.doc));
 }
 
 export const addRoom = (room: Omit<Room, 'id'>) => {
-  const r = { ...room, id: uid('r') };
+  const r = { ...room, ...here(), id: uid('r') };
   st().update((d) => void d.rooms.push(r));
   st().select({ type: 'room', id: r.id });
 };
 export const addOpening = (o: Omit<Opening, 'id'>) => {
-  const n = { ...o, id: uid('o') };
+  const n = { ...o, ...here(), id: uid('o') };
   st().update((d) => void d.openings.push(n));
   st().select({ type: 'opening', id: n.id });
 };
 export const addItem = (item: Omit<Item, 'id'>, typeId?: string) => {
-  const n = { ...item, id: uid('i') };
+  const n = { ...item, ...here(), id: uid('i') };
   st().update((d) => {
     d.items.push(n);
     if (typeId) d.devices.push({ id: uid('d'), typeId, name: n.name, itemId: n.id });
@@ -225,28 +253,6 @@ export const addPerson = (p: Omit<Person, 'id'>) => {
   return n;
 };
 
-const PREFIX: Partial<Record<string, string>> = {
-  switch: 'SW', router: 'RT', server: 'SRV', nas: 'NAS', ups: 'USV', pc: 'PC', laptop: 'NB', phone: 'TEL',
-  printer: 'DR', ap: 'AP', tv: 'TV',
-};
-
-/** Nächster freier Name nach dem Muster SW-03. */
-export function nextName(doc: Doc, typeId: string) {
-  const type = deviceType(typeId);
-  const prefix = PREFIX[type.category];
-  if (!prefix) {
-    if (type.category !== 'patch') return type.model;
-    const used = new Set(doc.devices.map((d) => d.name));
-    const letter = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((l) => !used.has(`Patchfeld ${l}`));
-    return `Patchfeld ${letter ?? doc.devices.length}`;
-  }
-  const max = Math.max(
-    0,
-    ...doc.devices.map((d) => Number(new RegExp(`^${prefix}-(\\d+)`).exec(d.name)?.[1] ?? 0)),
-  );
-  return `${prefix}-${`${max + 1}`.padStart(2, '0')}`;
-}
-
 export function addDevice(typeId: string, itemId: string, unit?: number): Device | undefined {
   const { doc, update, select } = st();
   if (unit !== undefined && !freeAt(doc, itemId, unit, deviceType(typeId).units)) return undefined;
@@ -256,78 +262,31 @@ export function addDevice(typeId: string, itemId: string, unit?: number): Device
   return device;
 }
 
-export function firstFree(doc: Doc, rackId: string, size: number) {
-  const units = doc.items.find((i) => i.id === rackId)?.rack?.units ?? 0;
-  for (let u = units - size + 1; u >= 1; u--) if (freeAt(doc, rackId, u, size)) return u;
-  return undefined;
-}
-
-/** Warum zwei Ports nicht zusammenpassen, sonst undefined. */
-export function connectProblem(doc: Doc, a: string, b: string): string | undefined {
-  const pa = resolvePort(doc, a);
-  const pb = resolvePort(doc, b);
-  if (!pa || !pb) return 'Diesen Port gibt es nicht mehr.';
-  if (pa.device.id === pb.device.id) return 'Beide Ports gehören zum selben Gerät.';
-  if ((pa.def.kind === 'sfp') !== (pb.def.kind === 'sfp'))
-    return 'SFP und RJ45 passen nicht zusammen.';
-  if (cableAt(doc, a) || cableAt(doc, b)) return 'An diesem Port steckt schon ein Kabel.';
-  return undefined;
-}
-
-export function connect(a: string, b: string): boolean {
+export function connect(a: string, b: string, tag?: string): boolean {
   const { doc, update, say, cableColor } = st();
   const problem = connectProblem(doc, a, b);
   if (problem) {
     say(problem);
     return false;
   }
-  const pa = resolvePort(doc, a)!;
-  const inWall = pa.def.side === 'rear' && !!pa.def.through && !!resolvePort(doc, b)!.def.through;
-  const cable: Cable = {
-    id: uid('c'),
-    a,
-    b,
-    color: inWall ? '#8b9096' : cableColor,
-    type: pa.def.kind === 'sfp' ? 'LWL' : inWall ? 'Cat7' : 'Cat6a',
-  };
-  update((d) => void d.cables.push(cable));
+  const cable = newCable(doc, a, b, cableColor);
+  update((d) => void d.cables.push(cable), tag);
+  if (locked()) return false;
   useStore.setState({ selection: { type: 'port', id: a }, traced: a, outageId: undefined, connectFrom: undefined });
   return true;
 }
 
 export function addHistory(targetId: string, text: string) {
-  const entry: HistoryEntry = { id: uid('h'), date: today(), text, by: 'IT' };
+  const entry: HistoryEntry = { id: uid('h'), date: today(), text, by: st().userName };
   st().update((d) => {
     (d.history[targetId] ??= []).unshift(entry);
   });
 }
 
-export function addMonths(date: string, months: number) {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  const last = new Date(y, m - 1 + months + 1, 0).getDate();
-  const n = new Date(y, m - 1 + months, Math.min(d, last));
-  return `${n.getFullYear()}-${`${n.getMonth() + 1}`.padStart(2, '0')}-${`${n.getDate()}`.padStart(2, '0')}`;
-}
+export const finishTask = (taskId: string, note: string, result: Check['result']) => st().update((doc) => completeTask(doc, taskId, st().userName, note, { result }));
 
-export function finishTask(taskId: string, note: string) {
-  st().update((doc) => {
-    const t = doc.tasks.find((x) => x.id === taskId)!;
-    (doc.history[t.targetId] ??= []).unshift({
-      id: uid('h'),
-      date: today(),
-      text: note.trim() ? `${t.title}: ${note.trim()}` : t.title,
-      by: 'IT',
-    });
-    if (t.everyMonths > 0) {
-      t.due = addMonths(today(), t.everyMonths);
-      t.steps.forEach((s) => (s.done = false));
-    } else doc.tasks = doc.tasks.filter((x) => x.id !== taskId);
-  });
-}
-
-export const resetDemo = () => st().replaceDoc(demoDoc());
 export const startEmpty = () => {
-  st().replaceDoc(emptyDoc());
+  st().replaceDoc({ ...emptyDoc(), company: st().doc.company });
   useStore.setState({ editing: true });
 };
 
@@ -340,9 +299,16 @@ export function showDevice(deviceId: string, port?: string) {
   const first = deviceType(device.typeId).ports.find((p) => cableAt(doc, portId(device.id, p.key)));
   useStore.setState({
     view: item?.rack ? 'rack' : 'plan',
+    siteId: siteIdOf(item),
     ...(item?.rack ? { rackId: item.id } : {}),
     selection: port ? { type: 'port', id: port } : { type: 'device', id: device.id },
     ...(port ? { traced: port } : item?.rack ? {} : { traced: first ? portId(device.id, first.key) : undefined }),
     outageId: undefined,
   });
+}
+
+/** Öffnet den Raumplan an dem Standort, an dem dieses Möbel steht, und wählt es aus. */
+export function showItem(itemId: string, more: Partial<State> = {}) {
+  const item = st().doc.items.find((i) => i.id === itemId);
+  if (item) useStore.setState({ view: 'plan', siteId: siteIdOf(item), selection: { type: 'item', id: itemId }, ...more });
 }

@@ -1,5 +1,5 @@
 import { SquareDashedMousePointer } from 'lucide-react';
-import type { Item, Opening } from '../model/types';
+import type { Item, Opening } from '@infradesk/model';
 import { ItemShape, OpeningShape } from './shapes';
 
 export interface Tool {
@@ -25,12 +25,20 @@ const item = (
 
 const GROUPS: { title: string; tools: Tool[] }[] = [
   {
+    title: 'Wand',
+    tools: [
+      { id: 'door', label: 'Tür', opening: { kind: 'door', len: 90 } },
+      { id: 'window', label: 'Fenster', opening: { kind: 'window', len: 160 } },
+    ],
+  },
+  {
     title: 'Technik',
     tools: [
       item('rack', 'Netzwerkschrank', 80, 80, { rack: { units: 18, purpose: 'network' } }),
       item('rack', 'Serverschrank', 80, 100, { rack: { units: 24, purpose: 'server' } }),
       item('outlet', 'Dose', 18, 10, { typeId: 'outlet-2', numbered: true }),
       item('ap', 'Access Point', 24, 24, { typeId: 'eap670', numbered: true }),
+      item('gateway', 'Firewall', 44, 30, { typeId: 'firewall-desk', numbered: true }),
       item('printer', 'Drucker', 60, 60, { typeId: 'printer', numbered: true }),
       item('tv', 'Display', 130, 12, { typeId: 'tv' }),
     ],
@@ -44,13 +52,6 @@ const GROUPS: { title: string; tools: Tool[] }[] = [
       item('sofa', 'Sofa', 170, 70),
       item('kitchen', 'Küchenzeile', 300, 60),
       item('plant', 'Pflanze', 50, 50),
-    ],
-  },
-  {
-    title: 'Wand',
-    tools: [
-      { id: 'door', label: 'Tür', opening: { kind: 'door', len: 90 } },
-      { id: 'window', label: 'Fenster', opening: { kind: 'window', len: 160 } },
     ],
   },
 ];
